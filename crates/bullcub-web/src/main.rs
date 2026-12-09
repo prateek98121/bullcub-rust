@@ -125,7 +125,8 @@ fn App() -> impl IntoView {
                                 style="font-size:11px;padding:1px 6px"
                             >
                                 {move || {
-                                    let p = ctx.metrics().total_return_pct;
+                                    let raw = ctx.metrics().total_return_pct;
+                                    let p = if raw.abs() < 0.05 { 0.0 } else { raw };
                                     format!("{}{:.1}%", if p >= 0.0 { "+" } else { "" }, p)
                                 }}
                             </span>
@@ -155,11 +156,11 @@ fn App() -> impl IntoView {
             </div>
 
             // Mobile Bottom Navigation
-            <nav class="duo-bottom-nav" aria-label="Mobile Navigation">
+            <nav class="mobile-bottom-nav" aria-label="Mobile Navigation">
                 {nav_items.into_iter().map(|(tab, _id, _label, mob, emoji, _bg)| view! {
                     <button
                         type="button"
-                        class=move || if ctx.active_tab.get() == tab { "duo-bottom-btn active" } else { "duo-bottom-btn" }
+                        class=move || if ctx.active_tab.get() == tab { "mobile-nav-btn active" } else { "mobile-nav-btn" }
                         on:click=move |_| {
                             ctx.active_tab.set(tab);
                             if tab == TabId::Shop {
@@ -186,7 +187,7 @@ fn App() -> impl IntoView {
 
             // Toast Notification
             {move || ctx.toast.get().map(|msg| view! {
-                <div class="toast-banner" role="status">{msg}</div>
+                <div class="toast" role="status">{msg}</div>
             })}
         </div>
     }
