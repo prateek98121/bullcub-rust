@@ -1,0 +1,233 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — BullCub (COPPA-Safe Classroom Simulator)
+// ===============================================================
+//
+// Zero-credential middle-school investing classroom app.
+// Primary writes/reads flow through the Next.js server proxy using
+// Firebase Admin SDK (which bypasses client Security Rules).
+// Optional direct client access requires Firebase Anonymous Auth
+// (request.auth != null) and a valid 4-6 character room code.
+//
+// Collection: classrooms
+// Document ID: {roomCode} — matches ^[A-Z0-9]{4,6}$ (e.g., GROW42)
+// Fields (all required; no extraneous fields permitted; zero PII):
+//   - code: string (required, immutable, ^[A-Z0-9]{4,6}$, must equal {roomCode})
+//   - name: string (required, 1..60 chars) - classroom display label
+//   - createdAt: string (required, immutable, ISO 8601 string, 19..40 chars)
+//   - teacherPaced: bool (required) - whether teacher controls Boss Game pacing
+//   - unlockedBossMonth: int (required, 1..10 inclusive) - active Boss Game month
+//   - bossHeadlinePaused: bool (required) - whether Boss Game headlines are paused
+//   - members: map (required, max 50 entries) - anonymous student scores keyed by
+//       3-6 char uppercase alphanumeric nickname
+//   - reflections: list (required, max 200 entries) - anonymous student trade
+//       reflection maps containing:
+//         * nickname: string (required, ^[A-Z0-9]{3,6}$)
+//         * symbol: string (required, ^[A-Z0-9.-]{1,10}$)
+//         * side: string (required, 'BUY' | 'SELL')
+//         * tag: string (required, 1..40 chars)
+//         * note: string (required, 1..280 chars)
+//         * createdAt: string (required, ISO 8601 string, 19..40 chars)
+//         * id: string (optional, 1..64 chars)
+//         * grade: string (optional, '6th' | '7th' | '8th')
+//
+// Security Notes & Prototype Trade-offs:
+//   - Collection listing (`list`) is strictly denied to prevent room enumeration.
+//   - Client document deletion (`delete`) is strictly denied.
+//   - ISO 8601 string validation verifies format only, not calendar validity or
+//     clock skew. Prefer Firestore `timestamp` if logical date checks are needed.
+//   - Because Firestore Rules CEL cannot iterate over dynamic map keys or every
+//     element of an arbitrary list, `members` is bounded by map size (<= 50) and
+//     `reflections` is bounded by list size (<= 200) with head/tail element
+//     validation. For full per-entry validation and per-student ownership on
+//     direct client writes, migrate `members` and `reflections` to subcollections
+//     or restrict writes exclusively to the trusted server proxy.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the caller is authenticated (e.g., Firebase Anonymous Auth)
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the caller owns a user-scoped resource
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Check if the caller owns the existing document based on a uid field
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.uid;
+    }
+
+    // Verify uid field has not been spoofed on create
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    // Ensure uid field is not modified on update
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate that all required top-level fields exist
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the document contains only explicitly allowed top-level fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that immutable fields were not changed during an update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate string type and inclusive length bounds
+    function validStringLength(value, minLen, maxLen) {
+      return value is string &&
+        value.size() >= minLen &&
+        value.size() <= maxLen;
+    }
+
+    // Validate ISO 8601 timestamp string format (max 40 chars)
+    // Note: Validates format only (not logical calendar dates like Feb 31).
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+        dateStr.size() >= 19 &&
+        dateStr.size() <= 40 &&
+        dateStr.matches('^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?(Z|[+-]\\d{2}:\\d{2})$');
+    }
+
+    // Validate that a list enforces a maximum size bound
+    function isValidList(listVal, maxSize) {
+      return listVal is list && listVal.size() <= maxSize;
+    }
+
+    // Validate that a map enforces a maximum entry count bound
+    function isValidMapSize(mapVal, maxSize) {
+      return mapVal is map && mapVal.size() <= maxSize;
+    }
+
+    // Validate 4-6 char uppercase alphanumeric room code
+    function isValidRoomCode(code) {
+      return code is string && code.matches('^[A-Z0-9]{4,6}$');
+    }
+
+    // Validate 3-6 char uppercase alphanumeric anonymous student nickname
+    function isValidNickname(nickname) {
+      return nickname is string && nickname.matches('^[A-Z0-9]{3,6}$');
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update rules)
+    // ===============================================================
+
+    // Validate an individual anonymous student reflection entry
+    function isValidReflection(entry) {
+      return entry is map &&
+        entry.keys().hasAll(['nickname', 'symbol', 'side', 'tag', 'note', 'createdAt']) &&
+        entry.keys().hasOnly(['id', 'nickname', 'grade', 'symbol', 'side', 'tag', 'note', 'createdAt']) &&
+        (!('id' in entry) || validStringLength(entry.id, 1, 64)) &&
+        isValidNickname(entry.nickname) &&
+        (!('grade' in entry) || (entry.grade is string && entry.grade in ['6th', '7th', '8th'])) &&
+        entry.symbol is string &&
+        entry.symbol.matches('^[A-Z0-9.-]{1,10}$') &&
+        entry.side is string &&
+        entry.side in ['BUY', 'SELL'] &&
+        validStringLength(entry.tag, 1, 40) &&
+        validStringLength(entry.note, 1, 280) &&
+        isValidDateString(entry.createdAt);
+    }
+
+    // Validate reflections list size (<= 200) and inspect boundary entries
+    function isValidReflectionsList(reflections) {
+      return isValidList(reflections, 200) &&
+        (reflections.size() == 0 || (
+          isValidReflection(reflections[0]) &&
+          isValidReflection(reflections[reflections.size() - 1])
+        ));
+    }
+
+    // Strict schema & constraint validator for classrooms/{roomCode}
+    function isValidClassroom(data, roomCode) {
+      return isValidRoomCode(roomCode) &&
+        hasOnlyAllowedFields([
+          'code',
+          'name',
+          'createdAt',
+          'teacherPaced',
+          'unlockedBossMonth',
+          'bossHeadlinePaused',
+          'members',
+          'reflections'
+        ]) &&
+        hasRequiredFields([
+          'code',
+          'name',
+          'createdAt',
+          'teacherPaced',
+          'unlockedBossMonth',
+          'bossHeadlinePaused',
+          'members',
+          'reflections'
+        ]) &&
+        isValidRoomCode(data.code) &&
+        data.code == roomCode &&
+        validStringLength(data.name, 1, 60) &&
+        isValidDateString(data.createdAt) &&
+        data.teacherPaced is bool &&
+        data.unlockedBossMonth is int &&
+        data.unlockedBossMonth >= 1 &&
+        data.unlockedBossMonth <= 10 &&
+        data.bossHeadlinePaused is bool &&
+        isValidMapSize(data.members, 50) &&
+        isValidReflectionsList(data.reflections);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /classrooms/{roomCode} {
+      // Allow direct lookup by exact valid room code for authenticated clients
+      // (Firebase Anonymous Auth); server Admin SDK bypasses rules.
+      allow get: if isAuthenticated() && isValidRoomCode(roomCode);
+
+      // Strictly disallow collection listing to prevent classroom enumeration.
+      allow list: if false;
+
+      // Require auth + full schema validation on classroom creation.
+      allow create: if isAuthenticated() &&
+        isValidClassroom(request.resource.data, roomCode);
+
+      // Require auth + full schema validation + immutable code/createdAt on update.
+      allow update: if isAuthenticated() &&
+        isValidClassroom(request.resource.data, roomCode) &&
+        areImmutableFieldsUnchanged(['code', 'createdAt']);
+
+      // Disallow all client-side deletions (rooms are managed/expired server-side).
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // Default Deny Catch-All
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

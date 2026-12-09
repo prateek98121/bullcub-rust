@@ -1,0 +1,19 @@
+{
+  "name": "BullCub — Kids Market Coin Simulator",
+  "short_name": "BullCub",
+  "description": "Free middle-school stock & ETF investing game with Market Coins, evolving BullCub mascot, 6-letter Class Codes, and 5-minute Market Storm boss rounds. Zero real money, zero credentials.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "orientation": "portrait-primary",
+  "categories": ["education", "games"],
+  "icons": [
+    {
+      "src": "/bullcub-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
