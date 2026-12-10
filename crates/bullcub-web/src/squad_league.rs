@@ -9,7 +9,7 @@ pub fn SquadLeagueTab() -> impl IntoView {
     view! {
         <div class="stack">
             <div class="boss-hero">
-                <div class="boss-art-banner" style="height:210px">
+                <div class="boss-art-banner" style="min-height:200px">
                     <img src="/art/bullcub-trophy-punk.jpg" alt="BullCub Squad League Esports Podium" />
                     <div class="boss-art-overlay">
                         <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap">

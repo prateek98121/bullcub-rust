@@ -255,6 +255,7 @@ async fn main() {
             "/manifest.webmanifest",
             ServeFile::new(static_dir.join("manifest.webmanifest")),
         )
+        .route_service("/sw.js", ServeFile::new(static_dir.join("sw.js")))
         .fallback_service(spa_service)
         .layer(CompressionLayer::new())
         .layer(CorsLayer::permissive())

@@ -196,7 +196,7 @@ pub fn BossGameTab() -> impl IntoView {
                 </div>
 
                 // 10-Month Progress Pills
-                <div style="display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:6px">
+                <div class="boss-months-grid">
                     {rounds_dots.into_iter().enumerate().map(|(i, r)| {
                         view! {
                             <div

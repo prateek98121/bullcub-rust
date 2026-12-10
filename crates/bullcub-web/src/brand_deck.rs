@@ -453,7 +453,7 @@ pub fn BrandDeckTab() -> impl IntoView {
                             type="text"
                             class="field-input"
                             style="font-size:15px"
-                            placeholder="🔍 Search Roblox, Nike, NVIDIA, 500 Companies, or type ANY US ticker..."
+                            placeholder="🔍 Search Roblox, Nike, SPY, or any US ticker..."
                             prop:value=move || search_q.get()
                             on:input=move |ev| search_q.set(event_target_value(&ev))
                         />

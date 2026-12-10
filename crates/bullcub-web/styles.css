@@ -1112,11 +1112,15 @@ textarea {
   position: relative;
   border-radius: 14px;
   overflow: hidden;
-  height: 175px;
+  min-height: 185px;
+  height: auto;
   color: #ffffff;
+  background: #0f172a;
 }
 
 .boss-art-banner img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -1125,13 +1129,20 @@ textarea {
 }
 
 .boss-art-overlay {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, rgba(15, 23, 42, 0.88) 0%, rgba(15, 23, 42, 0.35) 55%, rgba(15, 23, 42, 0.72) 100%);
+  position: relative;
+  z-index: 1;
+  min-height: 185px;
+  background: linear-gradient(110deg, rgba(15, 23, 42, 0.9) 0%, rgba(15, 23, 42, 0.55) 55%, rgba(15, 23, 42, 0.8) 100%);
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  padding: 16px;
+  padding: 18px 16px;
+}
+
+.boss-months-grid {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .boss-headline-box {
@@ -1167,21 +1178,84 @@ textarea {
 
 .boss-alloc-row {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 11px 13px;
-  border-radius: 12px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
   border: 1px solid var(--border-subtle);
   background: #f8fafc;
 }
 
+.boss-alloc-row > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.boss-bar-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.boss-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0ea5e9 0%, #22c55e 100%);
+  transition: width 0.2s ease;
+}
+
+.boss-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.stepper-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  border: 1px solid var(--border-subtle);
+  background: #ffffff;
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: var(--shadow-xs);
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+
+.stepper-btn:hover:not(:disabled) {
+  background: var(--duo-blue-soft);
+  border-color: var(--brand-border);
+  color: var(--duo-blue-dark);
+}
+
+.stepper-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.stepper-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .pill-btn {
-  padding: 6px 12px;
+  padding: 8px 13px;
+  min-height: 36px;
   border-radius: 999px;
   border: 1px solid var(--border-subtle);
   background: #ffffff;
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -2310,6 +2384,42 @@ textarea {
     left: 12px;
     right: 12px;
     max-width: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .boss-months-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  .boss-alloc-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .boss-stepper {
+    justify-content: flex-end;
+  }
+
+  .stepper-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .duo-guide-btn,
+  .duo-btn-green,
+  .duo-btn-blue,
+  .btn-primary,
+  .btn-secondary {
+    min-height: 44px;
+  }
+
+  .duo-cat-pill,
+  .pill-btn {
+    min-height: 40px;
+    padding: 8px 13px;
   }
 }
 

@@ -9,6 +9,7 @@ use gloo_storage::{LocalStorage, Storage};
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 
 const SIM_STORAGE_KEY: &str = "bullcub_rust_sim_v1";
@@ -171,6 +172,14 @@ impl AppCtx {
 
     pub fn pop_confetti(&self) {
         self.confetti_tick.update(|n| *n = n.wrapping_add(1));
+        if let Some(win) = web_sys::window() {
+            let nav = win.navigator();
+            if let Ok(vibrate_fn) = js_sys::Reflect::get(&nav, &"vibrate".into()) {
+                if let Some(func) = vibrate_fn.dyn_ref::<js_sys::Function>() {
+                    let _ = func.call1(&nav, &wasm_bindgen::JsValue::from_f64(25.0));
+                }
+            }
+        }
     }
 
     pub fn metrics(&self) -> PortfolioMetrics {
