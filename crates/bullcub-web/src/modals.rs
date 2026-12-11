@@ -1,82 +1,46 @@
-use crate::state::{AppCtx, PlayerIdentity};
+use crate::state::AppCtx;
 use bullcub_core::{
-    boss_game_rounds, format_mc, generate_class_code, generate_six_char_nickname,
-    sanitize_six_char, ClassroomApiResponse, StarrDropReward, StarrRarity, MASTERY_TITLES,
+    boss_game_rounds, format_mc, generate_six_char_nickname, next_locked_title,
+    sanitize_six_char, STAR_CHEST_STARS,
 };
-use gloo_net::http::Request;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 
 #[component]
-pub fn StarrDropModal() -> impl IntoView {
+pub fn StarChestModal() -> impl IntoView {
     let ctx = expect_context::<AppCtx>();
-    let taps = RwSignal::new(0u32);
-    let rarity_idx = RwSignal::new(0usize);
-    let reward = RwSignal::new(None::<StarrDropReward>);
+    // A Star Chest always gives the same reward: fixed Cub Stars plus the
+    // next locked title. No random rarity rolls.
+    let opened = RwSignal::new(None::<Option<&'static str>>);
 
-    let tap_orb = move |_| {
-        if reward.get().is_some() {
+    let open_chest = move |_| {
+        if opened.get().is_some() {
             return;
         }
-        let next_taps = taps.get() + 1;
-        taps.set(next_taps);
-
-        let mut next_idx = rarity_idx.get();
-        if next_taps < 4 {
-            let roll = js_sys::Math::random();
-            if roll < 0.52 && next_idx < 4 {
-                next_idx += 1;
-            } else if roll < 0.64 && next_idx < 3 {
-                next_idx += 2;
-            }
-            rarity_idx.set(next_idx);
-            return;
-        }
-
-        let final_rarity = StarrRarity::ORDER[next_idx];
         let owned = ctx.game_meta.get_untracked().owned_titles;
-        let locked: Vec<&&str> = MASTERY_TITLES
-            .iter()
-            .filter(|t| !owned.iter().any(|o| o == **t))
-            .collect();
-        let should_drop = !locked.is_empty() && (next_idx >= 2 || js_sys::Math::random() < 0.45);
-        let title_unlocked = if should_drop {
-            let pick_i = (js_sys::Math::random() * locked.len() as f64).floor() as usize;
-            Some(locked[pick_i.min(locked.len() - 1)].to_string())
-        } else {
-            None
-        };
-
-        reward.set(Some(StarrDropReward {
-            rarity: final_rarity,
-            stars: final_rarity.stars(),
-            title_unlocked,
-            headline: final_rarity.hype(),
-        }));
+        opened.set(Some(next_locked_title(&owned)));
     };
 
     let claim = move |_| {
-        if let Some(r) = reward.get() {
-            let title_clone = r.title_unlocked.clone();
+        if let Some(title) = opened.get() {
             ctx.game_meta.update(|m| {
-                m.cub_stars += r.stars;
-                m.starr_drops_ready = m.starr_drops_ready.saturating_sub(1);
-                if let Some(t) = title_clone.clone() {
-                    if !m.owned_titles.contains(&t) {
-                        m.owned_titles.push(t.clone());
+                m.cub_stars += STAR_CHEST_STARS;
+                m.chests_ready = m.chests_ready.saturating_sub(1);
+                if let Some(t) = title {
+                    if !m.owned_titles.iter().any(|o| o == t) {
+                        m.owned_titles.push(t.to_string());
                     }
-                    m.equipped_title = t;
+                    m.equipped_title = t.to_string();
                 }
             });
             ctx.pop_confetti();
-            ctx.show_toast(match r.title_unlocked {
-                Some(t) => format!("{} DROP! +{} ★ & unlocked “{t}”!", r.rarity.label(), r.stars),
-                None => format!("{} DROP! Bagged +{} Cub Stars!", r.rarity.label(), r.stars),
+            ctx.show_toast(match title {
+                Some(t) => format!("+{STAR_CHEST_STARS} ★ & unlocked “{t}”!"),
+                None => format!("+{STAR_CHEST_STARS} Cub Stars!"),
             });
-            ctx.fetch_classroom_sync();
         }
-        ctx.show_starr_drop.set(false);
+        ctx.show_star_chest.set(false);
     };
 
     view! {
@@ -85,31 +49,28 @@ pub fn StarrDropModal() -> impl IntoView {
             role="dialog"
             aria-modal="true"
             on:click=move |_| {
-                if reward.get().is_some() {
+                if opened.get().is_some() {
                     claim(());
                 } else {
-                    ctx.show_starr_drop.set(false);
+                    ctx.show_star_chest.set(false);
                 }
             }
         >
             <div
                 class="modal-card"
-                style=move || {
-                    let r = StarrRarity::ORDER[rarity_idx.get()];
-                    format!("max-width:440px;text-align:center;background:#ffffff;box-shadow:0 0 40px {}, 0 24px 60px rgba(15,23,42,0.22)", r.glow())
-                }
+                style="max-width:440px;text-align:center;background:#ffffff;box-shadow:0 0 40px rgba(255, 208, 0, 0.6), 0 24px 60px rgba(15,23,42,0.22)"
                 on:click=move |ev| ev.stop_propagation()
             >
                 <div class="panel-header">
-                    <h2 class="panel-title">"✨ Starr Drop"</h2>
+                    <h2 class="panel-title">"✨ Star Chest"</h2>
                     <button
                         type="button"
                         class="btn-secondary"
                         on:click=move |_| {
-                            if reward.get().is_some() {
+                            if opened.get().is_some() {
                                 claim(());
                             } else {
-                                ctx.show_starr_drop.set(false);
+                                ctx.show_star_chest.set(false);
                             }
                         }
                     >
@@ -118,75 +79,49 @@ pub fn StarrDropModal() -> impl IntoView {
                 </div>
 
                 <div class="modal-body" style="align-items:center;padding:26px 22px 24px;gap:16px">
-                    <div
-                        style=move || {
-                            let r = StarrRarity::ORDER[rarity_idx.get()];
-                            format!("display:inline-block;padding:5px 16px;border-radius:999px;background:{};color:{};font-family:var(--font-display);font-size:14px;font-weight:800;letter-spacing:0.08em;box-shadow:0 6px 18px -4px {}", r.bg(), r.text(), r.glow())
-                        }
-                    >
-                        {move || StarrRarity::ORDER[rarity_idx.get()].label()}
-                    </div>
-
                     <button
-                        id="starr-drop-orb-btn"
+                        id="star-chest-btn"
                         type="button"
-                        class={move || if taps.get() > 0 { "starr-orb-btn shake" } else { "starr-orb-btn" }}
-                        style=move || {
-                            let r = StarrRarity::ORDER[rarity_idx.get()];
-                            format!("box-shadow:0 0 36px {}, 0 12px 28px rgba(15,23,42,0.2)", r.glow())
-                        }
-                        on:click=tap_orb
+                        class={move || if opened.get().is_some() { "star-chest-btn shake" } else { "star-chest-btn" }}
+                        on:click=open_chest
                     >
-                        <img src="/art/bullcub-starr-drop.jpg" alt="Starr Drop Mystery Orb" />
+                        <img src="/art/bullcub-star-chest.webp" alt="Star Chest" />
                     </button>
 
-                    {move || match reward.get() {
-                        None => {
-                            let t = taps.get();
-                            let left = 4u32.saturating_sub(t);
-                            let r = StarrRarity::ORDER[rarity_idx.get()];
-                            view! {
-                                <div class="stack" style="align-items:center;gap:10px">
-                                    <div style="font-family:var(--font-display);font-size:19px;font-weight:800;color:#0f172a">
-                                        {if t == 0 { "Tap to upgrade!" } else if left == 1 { "One more tap to crack!" } else { "Keep tapping!" }}
-                                    </div>
-                                    <div style="display:flex;gap:8px;justify-content:center">
-                                        {(0..4u32).map(|i| view! {
-                                            <span style=format!("width:12px;height:12px;border-radius:50%;background:{}", if i < t { r.bg() } else { "#e2e8f0" }) />
-                                        }).collect_view()}
-                                    </div>
-                                    <div style="font-size:12.5px;font-weight:500;color:var(--text-secondary)">
-                                        "100% free reward · Earned from smart market moves"
-                                    </div>
+                    {move || match opened.get() {
+                        None => view! {
+                            <div class="stack" style="align-items:center;gap:10px">
+                                <div style="font-family:var(--font-display);font-size:19px;font-weight:800;color:#0f172a">
+                                    "Tap to open!"
                                 </div>
-                            }.into_any()
-                        }
-                        Some(drop) => view! {
+                                <div style="font-size:12.5px;font-weight:500;color:var(--text-secondary)">
+                                    {format!("Every chest: +{STAR_CHEST_STARS} Cub Stars and your next title. Earned from smart market moves.")}
+                                </div>
+                            </div>
+                        }.into_any(),
+                        Some(title) => view! {
                             <div class="stack" style="width:100%;gap:12px">
-                                <div style="font-family:var(--font-display);font-size:17px;font-weight:800;color:#0f172a">
-                                    {drop.headline}
-                                </div>
                                 <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:8px">
                                     <div style="font-size:21px;font-weight:800;color:#b45309">
-                                        {format!("⭐ +{} Cub Stars", drop.stars)}
+                                        {format!("⭐ +{STAR_CHEST_STARS} Cub Stars")}
                                     </div>
-                                    {drop.title_unlocked.map(|t| view! {
+                                    {title.map(|t| view! {
                                         <div style="font-size:13.5px;font-weight:700;color:#0284c7">
-                                            {format!("🏆 New Mastery Title: “{t}”")}
+                                            {format!("🏆 New Title: “{t}”")}
                                         </div>
                                     })}
                                 </div>
                                 <button
-                                    id="claim-starr-drop-btn"
+                                    id="claim-star-chest-btn"
                                     type="button"
                                     class="duo-btn-green"
                                     style="width:100%"
                                     on:click=move |_| claim(())
                                 >
-                                    "Claim Loot"
+                                    "Claim"
                                 </button>
                             </div>
-                        }.into_any()
+                        }.into_any(),
                     }}
                 </div>
             </div>
@@ -202,65 +137,69 @@ pub fn ClassroomModal() -> impl IntoView {
     let code_in = RwSignal::new(init_id.class_code);
     let grade_in = RwSignal::new(ctx.game_meta.get_untracked().grade);
     let custom_name = RwSignal::new(String::new());
+    let key_in = RwSignal::new(String::new());
+    let form_err = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
 
     let save_join = move |_| {
-        let clean_nick = sanitize_six_char(&nick_in.get());
-        let clean_code = sanitize_six_char(&code_in.get());
-        let final_nick = if clean_nick.is_empty() {
-            generate_six_char_nickname(js_sys::Date::now() as u64)
-        } else {
-            clean_nick
-        };
-        let final_code = if clean_code.is_empty() {
-            "GROW42".to_string()
-        } else {
-            clean_code
-        };
-        let g = grade_in.get();
-        ctx.identity.set(PlayerIdentity {
-            nickname: final_nick.clone(),
-            class_code: final_code.clone(),
-            role: "student".into(),
+        let nick = sanitize_six_char(&nick_in.get_untracked());
+        let code = sanitize_six_char(&code_in.get_untracked());
+        let g = grade_in.get_untracked();
+        if code.len() != 6 {
+            form_err.set(Some("Class codes have 6 letters and numbers. Ask your teacher.".into()));
+            return;
+        }
+        if nick.len() < 3 {
+            form_err.set(Some("Pick a nickname with 3 to 6 letters or numbers.".into()));
+            return;
+        }
+        busy.set(true);
+        spawn_local(async move {
+            let res = ctx.join_room(code.clone(), nick.clone(), g.clone()).await;
+            busy.set(false);
+            match res {
+                Ok(()) => {
+                    ctx.game_meta.update(|m| m.grade = g.clone());
+                    ctx.show_class_modal.set(false);
+                    ctx.show_toast(format!("Joined class {code} as {nick} ({g} Grade)!"));
+                }
+                Err(e) => form_err.set(Some(e)),
+            }
         });
-        ctx.game_meta.update(|m| m.grade = g.clone());
-        ctx.show_class_modal.set(false);
-        ctx.show_toast(format!("Joined Room {final_code} as {final_nick} ({g} Grade)!"));
-        ctx.fetch_classroom_sync();
     };
 
     let create_room = move |_| {
-        let new_code = generate_class_code(js_sys::Date::now() as u64);
-        let room_label = custom_name.get().trim().to_string();
-        let clean_nick = sanitize_six_char(&nick_in.get());
-        let final_nick = if clean_nick.is_empty() {
-            "TCH101".to_string()
-        } else {
-            clean_nick
-        };
-
-        ctx.identity.set(PlayerIdentity {
-            nickname: final_nick,
-            class_code: new_code.clone(),
-            role: "teacher".into(),
-        });
-        let code_for_req = new_code.clone();
+        let room_label = custom_name.get_untracked().trim().to_string();
+        busy.set(true);
         spawn_local(async move {
-            let payload = serde_json::json!({
-                "action": "create",
-                "code": code_for_req,
-                "name": if room_label.is_empty() { format!("Period {code_for_req} Market Squad") } else { room_label }
-            });
-            if let Ok(req) = Request::post("/api/classroom").json(&payload) {
-                if let Ok(resp) = req.send().await {
-                    if let Ok(data) = resp.json::<ClassroomApiResponse>().await {
-                        ctx.apply_room_response(data);
-                    }
+            let res = ctx.create_room(room_label).await;
+            busy.set(false);
+            match res {
+                Ok((code, _key)) => {
+                    ctx.show_class_modal.set(false);
+                    ctx.show_teacher_console.set(true);
+                    ctx.show_toast(format!("Created class {code}! Share the code with students."));
                 }
+                Err(e) => form_err.set(Some(e)),
             }
-            ctx.fetch_classroom_sync();
         });
-        ctx.show_class_modal.set(false);
-        ctx.show_toast(format!("Created Room {new_code}! Share this 6-letter code with your class."));
+    };
+
+    let unlock_teacher = move |_| {
+        let code = sanitize_six_char(&code_in.get_untracked());
+        let key = key_in.get_untracked().trim().to_lowercase();
+        busy.set(true);
+        spawn_local(async move {
+            let res = ctx.unlock_teacher(code, key).await;
+            busy.set(false);
+            match res {
+                Ok(()) => {
+                    ctx.show_class_modal.set(false);
+                    ctx.show_teacher_console.set(true);
+                }
+                Err(e) => form_err.set(Some(e)),
+            }
+        });
     };
 
     view! {
@@ -278,7 +217,7 @@ pub fn ClassroomModal() -> impl IntoView {
 
                 <div class="modal-body" style="gap:14px">
                     <div class="helper-box" style="font-size:12.5px">
-                        "Zero emails, zero passwords, 100% COPPA-safe. Students join with a 6-character nickname and a 6-character Class Code."
+                        "No emails or passwords. Students join with a made-up nickname and the 6-character class code from their teacher. Don't use your real name."
                     </div>
 
                     <div>
@@ -294,7 +233,7 @@ pub fn ClassroomModal() -> impl IntoView {
                             <button
                                 type="button"
                                 class="btn-secondary"
-                                on:click=move |_| nick_in.set(generate_six_char_nickname((js_sys::Date::now() as u64).wrapping_mul(31)))
+                                on:click=move |_| nick_in.set(generate_six_char_nickname((js_sys::Math::random() * 1e15) as u64))
                             >
                                 "🎲 Random"
                             </button>
@@ -327,8 +266,12 @@ pub fn ClassroomModal() -> impl IntoView {
                         />
                     </div>
 
-                    <button type="button" class="duo-btn-green" style="width:100%" on:click=save_join>
-                        "Join / Update Classroom"
+                    {move || form_err.get().map(|e| view! {
+                        <div class="alert-box warn">{e}</div>
+                    })}
+
+                    <button type="button" class="duo-btn-green" style="width:100%" disabled=move || busy.get() on:click=save_join>
+                        "Join Class"
                     </button>
 
                     <div style="border-top:1px solid var(--border-subtle);padding-top:12px;display:flex;flex-direction:column;gap:8px">
@@ -341,19 +284,23 @@ pub fn ClassroomModal() -> impl IntoView {
                             on:input=move |ev| custom_name.set(event_target_value(&ev))
                         />
                         <div style="display:flex;gap:8px;flex-wrap:wrap">
-                            <button type="button" class="btn-secondary" style="flex:1" on:click=create_room>
-                                "+ Create New Class Code"
+                            <button type="button" class="btn-secondary" style="flex:1" disabled=move || busy.get() on:click=create_room>
+                                "+ Create New Class"
                             </button>
-                            <button
-                                type="button"
-                                class="duo-btn-blue"
-                                style="flex:1"
-                                on:click=move |_| {
-                                    ctx.show_class_modal.set(false);
-                                    ctx.show_teacher_console.set(true);
-                                }
-                            >
-                                "🎓 Teacher Console"
+                        </div>
+                        <div style="font-size:12px;color:var(--text-secondary)">
+                            "Teacher on a new device? Type your class code above and your teacher key here."
+                        </div>
+                        <div style="display:flex;gap:8px">
+                            <input
+                                type="text"
+                                class="field-input mono"
+                                placeholder="Teacher key"
+                                prop:value=move || key_in.get()
+                                on:input=move |ev| key_in.set(event_target_value(&ev))
+                            />
+                            <button type="button" class="duo-btn-blue" disabled=move || busy.get() on:click=unlock_teacher>
+                                "🎓 Open Console"
                             </button>
                         </div>
                     </div>
@@ -400,7 +347,7 @@ pub fn TeacherConsoleModal() -> impl IntoView {
     let export_reflections = move |_| {
         let code = ctx.identity.get_untracked().class_code;
         let refs = ctx.room_reflections.get_untracked();
-        let mut lines = vec!["ClassCode,Nickname,Grade,Brand,Side,ReasonTag,ReflectionNote,Timestamp".to_string()];
+        let mut lines = vec!["ClassCode,Nickname,Grade,Brand,Side,ReasonTag,ReflectionNote,Approved,Timestamp".to_string()];
         for r in refs {
             lines.push(
                 [
@@ -411,6 +358,7 @@ pub fn TeacherConsoleModal() -> impl IntoView {
                     &r.side,
                     &r.tag,
                     &r.note,
+                    if r.approved { "yes" } else { "no" },
                     &r.created_at,
                 ]
                 .into_iter()
@@ -429,21 +377,19 @@ pub fn TeacherConsoleModal() -> impl IntoView {
     let export_gradebook = move |_| {
         let code = ctx.identity.get_untracked().class_code;
         let members = ctx.room_members.get_untracked();
-        let mut lines = vec!["ClassCode,Nickname,Grade,MarketCoins,GrowthPct,CalmScore,Badges,XP,Level,LastActive".to_string()];
+        let mut lines = vec!["ClassCode,Nickname,Grade,MarketCoins,GrowthPct,CalmScore,Positions,FilledTrades,LastActive".to_string()];
         for m in members {
-            let grade = m.grade.unwrap_or_else(|| "7th".into());
             lines.push(
                 [
                     code.clone(),
                     m.nickname,
-                    grade,
+                    m.grade,
                     format!("{:.2}", m.equity),
                     format!("{:.2}%", m.return_pct),
-                    format!("{:.0}", m.sharpe),
-                    m.badges_count.to_string(),
-                    m.xp.to_string(),
-                    m.level.to_string(),
-                    m.updated_at,
+                    m.calm_score.to_string(),
+                    m.positions.to_string(),
+                    m.filled_trades.to_string(),
+                    m.last_active,
                 ]
                 .iter()
                 .map(|s| escape_csv(s))
@@ -476,10 +422,27 @@ pub fn TeacherConsoleModal() -> impl IntoView {
                     <button type="button" class="btn-secondary" on:click=move |_| ctx.show_teacher_console.set(false)>"✕"</button>
                 </div>
 
+                <Show
+                    when=move || ctx.identity.get().is_teacher()
+                    fallback=move || view! {
+                        <div class="modal-body">
+                            <div class="helper-box" style="font-size:13px">
+                                "Teacher tools need this class's teacher key. Open “🎓 Class” and use "
+                                <strong>"Create New Class"</strong>
+                                " or enter your class code and teacher key."
+                            </div>
+                        </div>
+                    }
+                >
                 <div class="modal-body" style="gap:16px">
+                    <div class="helper-box" style="font-size:12.5px">
+                        "Class code for students: " <strong class="mono">{move || ctx.identity.get().class_code}</strong>
+                        " · Your teacher key (keep it private, you need it on other devices): "
+                        <strong class="mono">{move || ctx.identity.get().teacher_key}</strong>
+                    </div>
                     <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px">
                         <div class="stat-cell">
-                            <div class="stat-label">"Students Online"</div>
+                            <div class="stat-label">"Students"</div>
                             <div class="stat-value">{move || ctx.room_members.get().len()}</div>
                         </div>
                         <div class="stat-cell">
@@ -497,14 +460,12 @@ pub fn TeacherConsoleModal() -> impl IntoView {
                             </div>
                         </div>
                         <div class="stat-cell">
-                            <div class="stat-label">"Analyst Notes"</div>
+                            <div class="stat-label">"Notes"</div>
                             <div class="stat-value">{move || ctx.room_reflections.get().len()}</div>
                         </div>
                         <div class="stat-cell">
-                            <div class="stat-label">"Room Sync"</div>
-                            <div class="stat-value" style="font-size:12px">
-                                {move || if ctx.room_storage_mode.get() == "upstash-redis" { "Cloud Multi-Device" } else { "Rust Persisted" }}
-                            </div>
+                            <div class="stat-label">"Waiting for You"</div>
+                            <div class="stat-value">{move || ctx.room_reflections.get().iter().filter(|r| !r.approved).count()}</div>
                         </div>
                     </div>
 
@@ -588,7 +549,7 @@ pub fn TeacherConsoleModal() -> impl IntoView {
                         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
                             <div>
                                 <h3 class="panel-title">"Student “Why This Pick?” Reflections"</h3>
-                                <div class="panel-subtitle">"Anonymous 6-letter nicknames only (COPPA-safe) · Export to CSV for grading"</div>
+                                <div class="panel-subtitle">"Students see a note only after you approve it. Delete anything with real names or personal info."</div>
                             </div>
                             <div style="display:flex;gap:8px;flex-wrap:wrap">
                                 <button
@@ -646,10 +607,15 @@ pub fn TeacherConsoleModal() -> impl IntoView {
                                                 <th>"Pick"</th>
                                                 <th>"Reason Tag"</th>
                                                 <th>"Written Reflection"</th>
+                                                <th>"Status"</th>
                                             </tr>
                                         </thead>
                                         <tbody>
-                                            {filtered.into_iter().map(|r| view! {
+                                            {filtered.into_iter().map(|r| {
+                                                let approve_id = r.id.clone();
+                                                let delete_id = r.id.clone();
+                                                let approved = r.approved;
+                                                view! {
                                                 <tr>
                                                     <td class="mono" style="font-weight:700;white-space:nowrap">
                                                         {r.nickname} " "
@@ -664,8 +630,32 @@ pub fn TeacherConsoleModal() -> impl IntoView {
                                                     </td>
                                                     <td><span class="meta-tag">{r.tag}</span></td>
                                                     <td style="font-size:12.5px">{r.note}</td>
+                                                    <td style="white-space:nowrap">
+                                                        {if approved {
+                                                            view! { <span class="change-badge gain">"Shown"</span> }.into_any()
+                                                        } else {
+                                                            view! {
+                                                                <button
+                                                                    type="button"
+                                                                    class="duo-btn-green"
+                                                                    style="padding:4px 10px;font-size:11.5px"
+                                                                    on:click=move |_| ctx.moderate_reflection(approve_id.clone(), "approve")
+                                                                >
+                                                                    "Approve"
+                                                                </button>
+                                                            }.into_any()
+                                                        }}
+                                                        <button
+                                                            type="button"
+                                                            class="btn-secondary"
+                                                            style="padding:4px 10px;font-size:11.5px;margin-left:6px"
+                                                            on:click=move |_| ctx.moderate_reflection(delete_id.clone(), "delete")
+                                                        >
+                                                            "Delete"
+                                                        </button>
+                                                    </td>
                                                 </tr>
-                                            }).collect_view()}
+                                            }}).collect_view()}
                                         </tbody>
                                     </table>
                                 }.into_any()
@@ -673,6 +663,7 @@ pub fn TeacherConsoleModal() -> impl IntoView {
                         </div>
                     </div>
                 </div>
+                </Show>
             </div>
         </div>
     }

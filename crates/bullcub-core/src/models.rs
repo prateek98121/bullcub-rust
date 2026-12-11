@@ -36,6 +36,8 @@ pub struct AssetDef {
 #[serde(rename_all = "camelCase")]
 pub struct Quote {
     pub symbol: String,
+    /// Global market tick this quote belongs to (see `engine::current_tick`).
+    pub tick: i64,
     pub price: f64,
     pub bid: f64,
     pub ask: f64,
@@ -133,6 +135,10 @@ pub struct Order {
     pub thesis_tag: String,
     pub thesis_note: String,
     pub created_at: String,
+    /// Market tick the order was placed on; open limit orders are checked from here on.
+    pub created_tick: i64,
+    /// Cash (cents) held back for an open limit buy; refunded on cancel.
+    pub reserved_cents: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -146,21 +152,24 @@ pub struct Position {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SimState {
-    pub starting_cash: f64,
-    pub cash: f64,
+    /// All cash amounts are whole cents of Market Coins (1 MC = 100 cents).
+    pub starting_cash_cents: i64,
+    pub cash_cents: i64,
     pub positions: BTreeMap<String, Position>,
     pub orders: Vec<Order>,
-    pub realized_pnl: f64,
+    pub realized_pnl_cents: i64,
 }
+
+pub const STARTING_CASH_CENTS: i64 = 1_000_000;
 
 impl Default for SimState {
     fn default() -> Self {
         Self {
-            starting_cash: 10_000.0,
-            cash: 10_000.0,
+            starting_cash_cents: STARTING_CASH_CENTS,
+            cash_cents: STARTING_CASH_CENTS,
             positions: BTreeMap::new(),
             orders: Vec::new(),
-            realized_pnl: 0.0,
+            realized_pnl_cents: 0,
         }
     }
 }
@@ -309,48 +318,44 @@ pub struct StudentReflection {
     pub tag: String,
     pub note: String,
     pub created_at: String,
+    /// Classmates only see a reflection after the teacher approves it.
+    pub approved: bool,
 }
 
+/// One row of a class leaderboard. Every number is computed by the server from
+/// the student's server-side portfolio, never reported by the browser.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClassroomMember {
     pub nickname: String,
-    pub grade: Option<String>,
+    pub grade: String,
     pub equity: f64,
     pub return_pct: f64,
-    pub sharpe: f64,
-    pub max_drawdown_pct: f64,
-    pub badges_count: u32,
-    pub xp: u32,
-    pub level: u32,
-    pub notes_count: Option<u32>,
-    pub updated_at: String,
+    pub calm_score: u32,
+    pub positions: usize,
+    pub filled_trades: usize,
+    pub last_active: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ClassroomRoom {
+pub struct ClassroomView {
     pub code: String,
     pub name: String,
-    pub created_at: String,
-    pub teacher_paced: bool,
-    pub unlocked_boss_month: u32,
-    pub boss_headline_paused: bool,
-    pub members: BTreeMap<String, ClassroomMember>,
-    pub reflections: Vec<StudentReflection>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ClassroomApiResponse {
-    pub code: String,
-    pub name: String,
-    pub storage_mode: String,
     pub teacher_paced: bool,
     pub unlocked_boss_month: u32,
     pub boss_headline_paused: bool,
     pub members: Vec<ClassroomMember>,
+    /// Approved reflections for students; all reflections for the teacher.
     pub reflections: Vec<StudentReflection>,
+    pub is_teacher: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortfolioView {
+    pub sim: SimState,
+    pub metrics: PortfolioMetrics,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -372,99 +377,12 @@ pub struct BrandVisual {
 }
 
 #[derive(Debug, Clone)]
-pub struct BrawlerProfile {
-    pub rarity: &'static str,
-    pub rarity_color: &'static str,
-    pub rarity_text: &'static str,
+pub struct StatCard {
+    pub tier: &'static str,
+    pub tier_color: &'static str,
+    pub tier_text: &'static str,
     pub role: &'static str,
     pub hype: u32,
     pub shield: u32,
     pub clutch: u32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StarrRarity {
-    Rare,
-    SuperRare,
-    Epic,
-    Mythic,
-    Legendary,
-}
-
-impl StarrRarity {
-    pub const ORDER: [StarrRarity; 5] = [
-        StarrRarity::Rare,
-        StarrRarity::SuperRare,
-        StarrRarity::Epic,
-        StarrRarity::Mythic,
-        StarrRarity::Legendary,
-    ];
-
-    pub fn label(&self) -> &'static str {
-        match self {
-            StarrRarity::Rare => "RARE",
-            StarrRarity::SuperRare => "SUPER RARE",
-            StarrRarity::Epic => "EPIC",
-            StarrRarity::Mythic => "MYTHIC",
-            StarrRarity::Legendary => "LEGENDARY",
-        }
-    }
-
-    pub fn bg(&self) -> &'static str {
-        match self {
-            StarrRarity::Rare => "#78F000",
-            StarrRarity::SuperRare => "#00E5FF",
-            StarrRarity::Epic => "#B967FF",
-            StarrRarity::Mythic => "#FF2A85",
-            StarrRarity::Legendary => "#FFD000",
-        }
-    }
-
-    pub fn text(&self) -> &'static str {
-        match self {
-            StarrRarity::Rare => "#091202",
-            StarrRarity::SuperRare => "#04131C",
-            StarrRarity::Epic => "#FFFFFF",
-            StarrRarity::Mythic => "#FFFFFF",
-            StarrRarity::Legendary => "#1C1200",
-        }
-    }
-
-    pub fn glow(&self) -> &'static str {
-        match self {
-            StarrRarity::Rare => "rgba(120, 240, 0, 0.5)",
-            StarrRarity::SuperRare => "rgba(0, 229, 255, 0.55)",
-            StarrRarity::Epic => "rgba(185, 103, 255, 0.6)",
-            StarrRarity::Mythic => "rgba(255, 42, 133, 0.65)",
-            StarrRarity::Legendary => "rgba(255, 208, 0, 0.8)",
-        }
-    }
-
-    pub fn stars(&self) -> u32 {
-        match self {
-            StarrRarity::Rare => 35,
-            StarrRarity::SuperRare => 55,
-            StarrRarity::Epic => 80,
-            StarrRarity::Mythic => 110,
-            StarrRarity::Legendary => 160,
-        }
-    }
-
-    pub fn hype(&self) -> &'static str {
-        match self {
-            StarrRarity::Rare => "Lowkey solid pull.",
-            StarrRarity::SuperRare => "Clean upgrade! W drop.",
-            StarrRarity::Epic => "Yo, EPIC pull! Let him cook!",
-            StarrRarity::Mythic => "MYTHIC!! Straight S-Tier aura!",
-            StarrRarity::Legendary => "LEGENDARY DROP!! NO CAP, BUILT DIFFERENT!",
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct StarrDropReward {
-    pub rarity: StarrRarity,
-    pub stars: u32,
-    pub title_unlocked: Option<String>,
-    pub headline: &'static str,
 }

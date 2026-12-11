@@ -1,12 +1,12 @@
-const CACHE_NAME = 'bullcub-rust-pwa-v1';
+const CACHE_NAME = 'bullcub-pwa-v2';
 const STATIC_ASSETS = [
   '/',
   '/manifest.webmanifest',
   '/bullcub-icon.svg',
-  '/art/bullcub-rockstar.jpg',
-  '/art/bullcub-starr-drop.jpg',
-  '/art/bullcub-storm-punk.jpg',
-  '/art/bullcub-trophy-punk.jpg',
+  '/art/bullcub-rockstar.webp',
+  '/art/bullcub-star-chest.webp',
+  '/art/bullcub-storm-punk.webp',
+  '/art/bullcub-trophy-punk.webp',
 ];
 
 self.addEventListener('install', (event) => {

@@ -15,7 +15,7 @@ use bullcub_core::format_mc;
 use drip_bag::DripBagTab;
 use learn_path::LearnPathTab;
 use leptos::prelude::*;
-use modals::{ClassroomModal, StarrDropModal, TeacherConsoleModal};
+use modals::{ClassroomModal, StarChestModal, TeacherConsoleModal};
 use squad_league::SquadLeagueTab;
 use state::{AppCtx, TabId};
 use wasm_bindgen_futures::spawn_local;
@@ -25,13 +25,24 @@ fn App() -> impl IntoView {
     let ctx = AppCtx::init();
     provide_context(ctx);
 
-    // Background 8s quote & classroom refresh loop in pure Rust WASM
+    // Quotes every 8s; portfolio (fills open limit orders) and class every 32s.
     spawn_local(async move {
+        let mut n: u32 = 0;
         loop {
             gloo_timers::future::TimeoutFuture::new(8_000).await;
+            n = n.wrapping_add(1);
             ctx.refresh_quotes();
+            if n % 4 == 0 {
+                ctx.refresh_portfolio();
+                ctx.refresh_room();
+            }
         }
     });
+
+    let class_label = move || {
+        let code = ctx.identity.get().class_code;
+        if code.is_empty() { "Join a class".to_string() } else { code }
+    };
 
     let level_sig = Signal::derive(move || ctx.progress().level);
     let cosmetic_sig = Signal::derive(move || ctx.game_meta.get().equipped_cosmetic);
@@ -61,7 +72,7 @@ fn App() -> impl IntoView {
                         <div class="duo-brand-wordmark">
                             "Bull" <span style="color:var(--duo-green)">"Cub"</span>
                         </div>
-                        <div class="duo-brand-sub">"Grades 6–8 · 🦀 Rust"</div>
+                        <div class="duo-brand-sub">"Grades 6–8"</div>
                     </div>
                 </a>
 
@@ -92,7 +103,7 @@ fn App() -> impl IntoView {
                         on:click=move |_| ctx.show_class_modal.set(true)
                     >
                         "🎓 "
-                        <span class="mono">{move || ctx.identity.get().class_code}</span>
+                        <span class="mono">{class_label}</span>
                         " · "
                         <span class="mono">{move || ctx.identity.get().nickname}</span>
                     </button>
@@ -140,7 +151,7 @@ fn App() -> impl IntoView {
                         on:click=move |_| ctx.show_class_modal.set(true)
                         title="Switch Class Code or Nickname"
                     >
-                        "🎓 " <span class="mono">{move || ctx.identity.get().class_code}</span>
+                        "🎓 " <span class="mono">{class_label}</span>
                     </button>
                 </header>
 
@@ -175,8 +186,8 @@ fn App() -> impl IntoView {
             </nav>
 
             // Modals
-            <Show when=move || ctx.show_starr_drop.get()>
-                <StarrDropModal />
+            <Show when=move || ctx.show_star_chest.get()>
+                <StarChestModal />
             </Show>
             <Show when=move || ctx.show_class_modal.get()>
                 <ClassroomModal />

@@ -8,11 +8,7 @@ pub const THREE_LETTER_PREFIXES: &[&str] = &[
     "REX", "MAX", "LEO", "KAI", "BLU", "RED", "SOL", "PAW", "ZEN", "ARC", "VEX",
 ];
 
-pub const FOUR_LETTER_WORDS: &[&str] = &[
-    "STAR", "MOON", "GROW", "MINT", "PEAK", "BULL", "CALM", "NEST", "SEED", "ZOOM", "WAVE", "GOLD",
-    "COIN", "TREE", "KITE", "JUMP",
-];
-
+/// Titles unlock in this order, one per Star Chest.
 pub const MASTERY_TITLES: &[&str] = &[
     "No Cap Analyst",
     "CEO of Chill",
@@ -30,10 +26,27 @@ pub fn generate_six_char_nickname(seed: u64) -> String {
     format!("{prefix}{digits}")
 }
 
-pub fn generate_class_code(seed: u64) -> String {
-    let word = FOUR_LETTER_WORDS[(seed as usize) % FOUR_LETTER_WORDS.len()];
-    let num = 10 + (((seed >> 5) as usize) % 90);
-    format!("{word}{num}")
+/// Class codes avoid look-alike characters (0/O, 1/I/L).
+pub const CLASS_CODE_ALPHABET: &[u8] = b"23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+
+/// Builds a 6-character class code from 6 random bytes. The server passes
+/// bytes from a secure random source, so codes cannot be guessed.
+pub fn class_code_from_bytes(bytes: [u8; 6]) -> String {
+    bytes
+        .iter()
+        .map(|b| CLASS_CODE_ALPHABET[*b as usize % CLASS_CODE_ALPHABET.len()] as char)
+        .collect()
+}
+
+/// Cub Stars from one Star Chest. Fixed: no random rarity rolls.
+pub const STAR_CHEST_STARS: u32 = 60;
+
+/// The next title a Star Chest unlocks, if any are still locked.
+pub fn next_locked_title(owned: &[String]) -> Option<&'static str> {
+    MASTERY_TITLES
+        .iter()
+        .copied()
+        .find(|t| !owned.iter().any(|o| o == t))
 }
 
 pub fn sanitize_six_char(input: &str) -> String {
@@ -275,4 +288,130 @@ pub fn boss_game_rounds() -> Vec<BossMonthRound> {
             returns: [("SPY", 0.03), ("AAPL", 0.04), ("RBLX", 0.05), ("MCD", 0.02), ("NVDA", 0.06), ("NKE", 0.03)],
         },
     ]
+}
+
+/// A Boss run loses if the pie ever drops this far below its peak.
+pub const BOSS_STORM_LIMIT_PCT: f64 = 15.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BossVerdict {
+    /// Beat the S&P 500 basket without breaking the storm limit.
+    Cleared,
+    /// Stayed inside the storm limit but trailed the S&P 500 basket.
+    Survived,
+    /// Dropped more than the storm limit at some point.
+    Busted,
+}
+
+/// Monthly shock size for each kind of pick. Wild picks swing much more.
+fn boss_noise_sd(kind: BossKind) -> f64 {
+    match kind {
+        BossKind::Basket => 0.01,
+        BossKind::Calm => 0.015,
+        BossKind::Growth => 0.035,
+        BossKind::Wild => 0.07,
+    }
+}
+
+/// This run's return for each Boss asset in `month_idx`: the scripted story
+/// for the month plus a random shock, so no single pie wins every replay.
+/// SPY gets the same shock in the player's pie and in the benchmark.
+pub fn boss_month_returns(month_idx: usize, run_seed: u64) -> Vec<(&'static str, f64)> {
+    let rounds = boss_game_rounds();
+    let round = &rounds[month_idx.min(rounds.len() - 1)];
+    boss_assets()
+        .into_iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let mut x = run_seed
+                ^ ((month_idx as u64 + 1) << 40)
+                ^ ((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+            let mut next = || {
+                x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+                let mut z = x;
+                z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+            };
+            let (u1, u2) = (next().max(1e-12), next());
+            let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+            let r = round.return_for(a.symbol) + boss_noise_sd(a.kind) * z;
+            (a.symbol, r.max(-0.6))
+        })
+        .collect()
+}
+
+pub fn boss_verdict(final_coins: f64, spy_final: f64, worst_dip_pct: f64) -> BossVerdict {
+    if worst_dip_pct > BOSS_STORM_LIMIT_PCT {
+        BossVerdict::Busted
+    } else if final_coins >= spy_final {
+        BossVerdict::Cleared
+    } else {
+        BossVerdict::Survived
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Plays all 10 months with fixed weights (percent per symbol; the rest
+    /// stays in cash). Returns (final, spy_final, worst_dip_pct).
+    fn play(weights: &[(&str, f64)], seed: u64) -> (f64, f64, f64) {
+        let (mut coins, mut spy, mut peak, mut worst): (f64, f64, f64, f64) = (10_000.0, 10_000.0, 10_000.0, 0.0);
+        for m in 0..10 {
+            let rets = boss_month_returns(m, seed);
+            let r = |s: &str| rets.iter().find(|(k, _)| *k == s).unwrap().1;
+            let port: f64 = weights.iter().map(|(s, w)| w / 100.0 * r(s)).sum();
+            coins *= 1.0 + port;
+            spy *= 1.0 + r("SPY");
+            peak = peak.max(coins);
+            worst = worst.max((peak - coins) / peak * 100.0);
+        }
+        (coins, spy, worst)
+    }
+
+    fn clear_rate(weights: &[(&str, f64)]) -> f64 {
+        let n = 500;
+        let cleared = (0..n)
+            .filter(|&s| {
+                let (c, spy, dip) = play(weights, s);
+                boss_verdict(c, spy, dip) == BossVerdict::Cleared
+            })
+            .count();
+        cleared as f64 / n as f64
+    }
+
+    #[test]
+    fn replays_differ() {
+        assert_ne!(boss_month_returns(0, 1), boss_month_returns(0, 2));
+        assert_eq!(boss_month_returns(3, 7), boss_month_returns(3, 7));
+    }
+
+    #[test]
+    fn going_all_in_on_wild_picks_rarely_clears() {
+        // Max allowed in the UI is 60% per pick.
+        let wild = clear_rate(&[("NVDA", 60.0), ("RBLX", 40.0)]);
+        let balanced = clear_rate(&[
+            ("SPY", 40.0),
+            ("AAPL", 20.0),
+            ("MCD", 20.0),
+            ("RBLX", 10.0),
+            ("NVDA", 10.0),
+        ]);
+        assert!(wild < 0.10, "all-wild cleared {wild}");
+        assert!(balanced > wild + 0.15, "balanced {balanced} vs wild {wild}");
+    }
+
+    #[test]
+    fn no_single_pie_always_clears() {
+        let best = [
+            clear_rate(&[("SPY", 40.0), ("AAPL", 30.0), ("MCD", 30.0)]),
+            clear_rate(&[("SPY", 40.0), ("AAPL", 20.0), ("MCD", 20.0), ("NVDA", 20.0)]),
+            clear_rate(&[("AAPL", 40.0), ("MCD", 60.0)]),
+        ];
+        for r in best {
+            assert!(r < 0.95, "a pie cleared {r} of runs");
+        }
+    }
 }

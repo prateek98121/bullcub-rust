@@ -1,4 +1,4 @@
-use crate::models::{AssetDef, AssetType, BrandVisual, BrawlerProfile};
+use crate::models::{AssetDef, AssetType, BrandVisual, StatCard};
 
 pub fn hash_ticker(sym: &str) -> u32 {
     let mut h: u32 = 2166136261;
@@ -809,7 +809,7 @@ pub fn get_kid_speed_vibe(beta: f64) -> (&'static str, &'static str, &'static st
     }
 }
 
-pub fn get_brawler_profile(asset: &AssetDef, change_pct: f64) -> BrawlerProfile {
+pub fn get_stat_card(asset: &AssetDef, change_pct: f64) -> StatCard {
     let shield = (105.0 - asset.beta * 38.0).round().clamp(20.0, 98.0) as u32;
     let hype = (58.0 + change_pct * 8.0 + asset.volatility * 65.0)
         .round()
@@ -817,11 +817,11 @@ pub fn get_brawler_profile(asset: &AssetDef, change_pct: f64) -> BrawlerProfile 
     let clutch = (52.0 + asset.drift * 280.0).round().clamp(30.0, 99.0) as u32;
 
     if asset.asset_type == AssetType::Etf {
-        return BrawlerProfile {
-            rarity: "LEGENDARY",
-            rarity_color: "#FFD000",
-            rarity_text: "#1C1200",
-            role: "TANK",
+        return StatCard {
+            tier: "BASKET",
+            tier_color: "#FFD000",
+            tier_text: "#1C1200",
+            role: "STEADY",
             hype,
             shield: shield.max(76),
             clutch: clutch.max(78),
@@ -829,42 +829,42 @@ pub fn get_brawler_profile(asset: &AssetDef, change_pct: f64) -> BrawlerProfile 
     }
 
     match asset.symbol.as_str() {
-        "NVDA" | "AAPL" | "MSFT" | "GOOGL" | "AMZN" | "META" => BrawlerProfile {
-            rarity: "MYTHIC",
-            rarity_color: "#FF2A85",
-            rarity_text: "#FFFFFF",
-            role: "DAMAGE",
+        "NVDA" | "AAPL" | "MSFT" | "GOOGL" | "AMZN" | "META" => StatCard {
+            tier: "BIG TECH",
+            tier_color: "#FF2A85",
+            tier_text: "#FFFFFF",
+            role: "GROWTH",
             hype,
             shield,
             clutch,
         },
         "RBLX" | "TSLA" | "NFLX" | "SONY" | "DIS" | "SPOT" | "AMD" | "EA" | "TTWO" => {
-            BrawlerProfile {
-                rarity: "EPIC",
-                rarity_color: "#B967FF",
-                rarity_text: "#FFFFFF",
-                role: "ASSASSIN",
+            StatCard {
+                tier: "WILD CARD",
+                tier_color: "#B967FF",
+                tier_text: "#FFFFFF",
+                role: "SWINGY",
                 hype,
                 shield,
                 clutch,
             }
         }
         "NKE" | "MCD" | "CMG" | "KO" | "COST" | "WMT" | "SBUX" | "V" | "JPM" | "BRK.B" => {
-            BrawlerProfile {
-                rarity: "SUPER RARE",
-                rarity_color: "#00E5FF",
-                rarity_text: "#04131C",
-                role: "SUPPORT",
+            StatCard {
+                tier: "EVERYDAY",
+                tier_color: "#00E5FF",
+                tier_text: "#04131C",
+                role: "STEADY",
                 hype,
                 shield,
                 clutch,
             }
         }
-        _ => BrawlerProfile {
-            rarity: "RARE",
-            rarity_color: "#78F000",
-            rarity_text: "#091202",
-            role: "DAMAGE",
+        _ => StatCard {
+            tier: "EXPLORER",
+            tier_color: "#78F000",
+            tier_text: "#091202",
+            role: "GROWTH",
             hype,
             shield,
             clutch,

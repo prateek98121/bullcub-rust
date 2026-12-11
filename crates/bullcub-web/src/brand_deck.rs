@@ -1,11 +1,18 @@
 use crate::price_chart::PriceChart;
-use crate::state::AppCtx;
+use crate::state::{AppCtx, OrderRequest};
 use bullcub_core::{
-    asset_universe, build_mini_sparkline_path, format_mc, generate_simulated_bars,
-    get_brand_visual, get_brawler_profile, get_kid_speed_vibe, get_or_create_asset_def,
-    place_order, AssetType, ChartRange, OrderSide, OrderStatus, OrderType, PlaceOrderInput,
+    asset_universe, build_mini_sparkline_path, format_mc, get_brand_visual, get_kid_speed_vibe,
+    get_or_create_asset_def, get_stat_card, AssetType, ChartRange, OhlcvBar, OrderSide,
+    OrderStatus, OrderType,
 };
+use gloo_net::http::Request;
 use leptos::prelude::*;
+use wasm_bindgen_futures::spawn_local;
+
+#[derive(serde::Deserialize)]
+struct BarsResponse {
+    bars: Vec<OhlcvBar>,
+}
 
 const REASON_TAGS: &[&str] = &[
     "Index Basket",
@@ -42,13 +49,26 @@ pub fn BrandDeckTab() -> impl IntoView {
         list
     });
 
-    let bars_sig = Signal::derive(move || {
+    // Chart bars come from the server (the market's random seed is secret).
+    // Refetch when the symbol, range, or market tick changes.
+    let bars = RwSignal::new(Vec::<OhlcvBar>::new());
+    Effect::new(move |_| {
         let sym = ctx.selected_symbol.get();
         let range = chart_range.get();
-        let now_ms = js_sys::Date::now() as i64;
-        let anchor = ctx.quotes.get().get(&sym).map(|q| q.price);
-        generate_simulated_bars(&sym, range, now_ms, anchor)
+        let _tick = ctx.quotes.with(|q| q.get(&sym).map(|q| q.tick));
+        spawn_local(async move {
+            let url = format!("/api/market/bars?symbol={sym}&range={}", range.as_str());
+            if let Ok(resp) = Request::get(&url).send().await {
+                if let Ok(r) = resp.json::<BarsResponse>().await {
+                    if ctx.selected_symbol.get_untracked() == sym && chart_range.get_untracked() == range {
+                        bars.set(r.bars);
+                    }
+                }
+            }
+        });
     });
+    let bars_sig = Signal::derive(move || bars.get());
+    let submitting = RwSignal::new(false);
 
     let active_symbol_sig = Signal::derive(move || ctx.selected_symbol.get());
     let is_pos_sig = Signal::derive(move || {
@@ -79,13 +99,11 @@ pub fn BrandDeckTab() -> impl IntoView {
                     let (vibe_emoji, vibe_label, vibe_tone) = get_kid_speed_vibe(asset.beta);
 
                     let submit_order = move |_| {
+                        if submitting.get_untracked() {
+                            return;
+                        }
                         order_err.set(None);
                         let cur_sym = ctx.selected_symbol.get_untracked();
-                        let q_map = ctx.quotes.get_untracked();
-                        let Some(q) = q_map.get(&cur_sym) else {
-                            order_err.set(Some("Quote loading...".into()));
-                            return;
-                        };
                         let amt: f64 = mc_input.get_untracked().trim().parse().unwrap_or(0.0);
                         let lim: Option<f64> = if order_type.get_untracked() == OrderType::Limit {
                             limit_input.get_untracked().trim().parse().ok()
@@ -94,60 +112,69 @@ pub fn BrandDeckTab() -> impl IntoView {
                         };
                         let tag = thesis_tag.get_untracked();
                         let note = thesis_note.get_untracked().trim().to_string();
-
-                        let res = place_order(
-                            &ctx.sim_state.get_untracked(),
-                            PlaceOrderInput {
-                                symbol: cur_sym.clone(),
-                                side: order_side.get_untracked(),
-                                order_type: order_type.get_untracked(),
-                                mc_amount: amt,
-                                limit_price: lim,
-                                thesis_tag: tag.clone(),
-                                thesis_note: note.clone(),
-                            },
-                            q,
-                        );
-
-                        match res {
-                            Err(e) => order_err.set(Some(e)),
-                            Ok((next_state, ord)) => {
-                                let filled_count = next_state
-                                    .orders
-                                    .iter()
-                                    .filter(|o| o.status == OrderStatus::Filled)
-                                    .count();
-                                let mut bonus_stars = 25u32;
-                                if note.len() >= 5 {
-                                    bonus_stars += 30;
+                        let req = OrderRequest {
+                            symbol: cur_sym.clone(),
+                            side: order_side.get_untracked(),
+                            order_type: order_type.get_untracked(),
+                            mc_amount: amt,
+                            limit_price: lim,
+                            thesis_tag: tag.clone(),
+                            thesis_note: note.clone(),
+                        };
+                        submitting.set(true);
+                        spawn_local(async move {
+                            let res = ctx.submit_order(req).await;
+                            submitting.set(false);
+                            let ord = match res {
+                                Err(e) => {
+                                    order_err.set(Some(e));
+                                    return;
                                 }
-                                if ord.order_type == OrderType::Limit {
-                                    bonus_stars += 25;
-                                }
-                                let earned_drop = if filled_count % 2 == 1 { 1u32 } else { 0u32 };
-
-                                ctx.sim_state.set(next_state);
-                                ctx.game_meta.update(|m| {
-                                    m.cub_stars += bonus_stars;
-                                    m.starr_drops_ready += earned_drop;
-                                });
-
-                                if note.len() >= 2 {
-                                    let side_str = if ord.side == OrderSide::Buy { "BUY" } else { "SELL" };
-                                    ctx.post_reflection(cur_sym.clone(), side_str.into(), tag, note);
-                                }
-                                thesis_note.set(String::new());
-                                ctx.pop_confetti();
-                                let verb = if ord.side == OrderSide::Buy { "Locked in" } else { "Cashed out" };
-                                let drop_txt = if earned_drop > 0 { " + 1 Starr Drop!" } else { "" };
-                                ctx.show_toast(format!(
-                                    "{verb} {} @ {} (+{bonus_stars} ★{drop_txt})",
-                                    ord.symbol,
-                                    format_mc(ord.fill_price.unwrap_or(q.price), 2)
-                                ));
-                                ctx.fetch_classroom_sync();
+                                Ok(o) => o,
+                            };
+                            let filled_count = ctx
+                                .sim_state
+                                .get_untracked()
+                                .orders
+                                .iter()
+                                .filter(|o| o.status == OrderStatus::Filled)
+                                .count();
+                            let mut bonus_stars = 25u32;
+                            if note.len() >= 5 {
+                                bonus_stars += 30;
                             }
-                        }
+                            if ord.order_type == OrderType::Limit {
+                                bonus_stars += 25;
+                            }
+                            let earned_chest = ord.status == OrderStatus::Filled && filled_count % 2 == 1;
+                            ctx.game_meta.update(|m| {
+                                m.cub_stars += bonus_stars;
+                                if earned_chest {
+                                    m.chests_ready += 1;
+                                }
+                            });
+
+                            if note.len() >= 2 {
+                                let side_str = if ord.side == OrderSide::Buy { "BUY" } else { "SELL" };
+                                ctx.post_reflection(cur_sym.clone(), side_str.into(), tag, note);
+                            }
+                            thesis_note.set(String::new());
+                            ctx.pop_confetti();
+                            let chest_txt = if earned_chest { " + 1 Star Chest!" } else { "" };
+                            let msg = match ord.fill_price {
+                                Some(px) => {
+                                    let verb = if ord.side == OrderSide::Buy { "Locked in" } else { "Cashed out" };
+                                    format!("{verb} {} @ {} (+{bonus_stars} ★{chest_txt})", ord.symbol, format_mc(px, 2))
+                                }
+                                None => format!(
+                                    "Target order set for {} @ {} (+{bonus_stars} ★)",
+                                    ord.symbol,
+                                    format_mc(ord.limit_price.unwrap_or(0.0), 2)
+                                ),
+                            };
+                            ctx.show_toast(msg);
+                            ctx.refresh_room();
+                        });
                     };
 
                     view! {
@@ -255,9 +282,14 @@ pub fn BrandDeckTab() -> impl IntoView {
                                                 <div class="stat-value">{vibe_emoji} " " {vibe_label}</div>
                                             </div>
                                             <div class="stat-cell">
-                                                <div class="stat-label">"1-Year Low / High"</div>
+                                                <div class="stat-label">{move || format!("{} Low / High", chart_range.get().as_str())}</div>
                                                 <div class="stat-value" style="font-size:13px">
-                                                    {format!("{:.0}–{:.0} MC", asset.week52_low, asset.week52_high)}
+                                                    {move || {
+                                                        let b = bars.get();
+                                                        let lo = b.iter().map(|x| x.low).fold(f64::MAX, f64::min);
+                                                        let hi = b.iter().map(|x| x.high).fold(f64::MIN, f64::max);
+                                                        if b.is_empty() { "…".to_string() } else { format!("{lo:.0}–{hi:.0} MC") }
+                                                    }}
                                                 </div>
                                             </div>
                                             <div class="stat-cell">
@@ -283,7 +315,7 @@ pub fn BrandDeckTab() -> impl IntoView {
                                     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
                                         <h2 class="panel-title">{format!("Draft {}", asset.symbol)}</h2>
                                         <span class="mono" style="font-size:12px;font-weight:700;color:var(--duo-green-dark)">
-                                            {move || format!("Cash: {}", format_mc(ctx.sim_state.get().cash, 0))}
+                                            {move || format!("Cash: {}", format_mc(ctx.metrics().cash, 0))}
                                         </span>
                                     </div>
 
@@ -399,6 +431,7 @@ pub fn BrandDeckTab() -> impl IntoView {
                                         type="button"
                                         class="duo-btn-green"
                                         style="width:100%;margin-top:14px"
+                                        disabled=move || submitting.get()
                                         on:click=submit_order
                                     >
                                         {move || {
@@ -440,7 +473,7 @@ pub fn BrandDeckTab() -> impl IntoView {
                                     "Market Vibe: Live 24/7 Rust Engine"
                                 </div>
                                 <div style="font-size:13px;font-weight:600;color:var(--text-secondary)">
-                                    "Tap any Brawler card to inspect its live Rust SVG chart & drop your pick."
+                                    "Tap any brand card to see its live chart & make your pick."
                                 </div>
                             </div>
                         </div>
@@ -533,7 +566,7 @@ pub fn BrandDeckTab() -> impl IntoView {
                                 let q = quotes.get(&asset.symbol);
                                 let change_pct = q.map(|x| x.change_pct).unwrap_or(0.0);
                                 let price = q.map(|x| x.price).unwrap_or(asset.base_price);
-                                let brawler = get_brawler_profile(&asset, change_pct);
+                                let card = get_stat_card(&asset, change_pct);
                                 let up = change_pct >= 0.0;
                                 let owned = positions.contains_key(&asset.symbol);
                                 let spark = build_mini_sparkline_path(&asset.symbol, change_pct);
@@ -557,14 +590,14 @@ pub fn BrandDeckTab() -> impl IntoView {
                                         </div>
 
                                         <div class="duo-brand-body">
-                                            <div class="brawler-rarity-row">
+                                            <div class="stat-card-rarity-row">
                                                 <span
-                                                    class="brawler-rarity-pill"
-                                                    style=format!("background:{};color:{}", brawler.rarity_color, brawler.rarity_text)
+                                                    class="stat-card-rarity-pill"
+                                                    style=format!("background:{};color:{}", card.tier_color, card.tier_text)
                                                 >
-                                                    {brawler.rarity}
+                                                    {card.tier}
                                                 </span>
-                                                <span class="brawler-role-label">{brawler.role}</span>
+                                                <span class="stat-card-role-label">{card.role}</span>
                                             </div>
 
                                             <div>
@@ -577,18 +610,18 @@ pub fn BrandDeckTab() -> impl IntoView {
                                                 <div class="duo-brand-tagline">{asset.kid_tagline}</div>
                                             </div>
 
-                                            <div class="brawler-mini-stats">
-                                                <div class="brawler-stat-pill">
-                                                    <div class="brawler-stat-head"><span>"Hype"</span><span>{brawler.hype}</span></div>
-                                                    <div class="brawler-stat-bar"><span style=format!("width:{}%;background:#FF2A85", brawler.hype) /></div>
+                                            <div class="stat-card-mini-stats">
+                                                <div class="stat-card-stat-pill">
+                                                    <div class="stat-card-stat-head"><span>"Hype"</span><span>{card.hype}</span></div>
+                                                    <div class="stat-card-stat-bar"><span style=format!("width:{}%;background:#FF2A85", card.hype) /></div>
                                                 </div>
-                                                <div class="brawler-stat-pill">
-                                                    <div class="brawler-stat-head"><span>"Shield"</span><span>{brawler.shield}</span></div>
-                                                    <div class="brawler-stat-bar"><span style=format!("width:{}%;background:#00E5FF", brawler.shield) /></div>
+                                                <div class="stat-card-stat-pill">
+                                                    <div class="stat-card-stat-head"><span>"Shield"</span><span>{card.shield}</span></div>
+                                                    <div class="stat-card-stat-bar"><span style=format!("width:{}%;background:#00E5FF", card.shield) /></div>
                                                 </div>
-                                                <div class="brawler-stat-pill">
-                                                    <div class="brawler-stat-head"><span>"Clutch"</span><span>{brawler.clutch}</span></div>
-                                                    <div class="brawler-stat-bar"><span style=format!("width:{}%;background:#78F000", brawler.clutch) /></div>
+                                                <div class="stat-card-stat-pill">
+                                                    <div class="stat-card-stat-head"><span>"Clutch"</span><span>{card.clutch}</span></div>
+                                                    <div class="stat-card-stat-bar"><span style=format!("width:{}%;background:#78F000", card.clutch) /></div>
                                                 </div>
                                             </div>
 

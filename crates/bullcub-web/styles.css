@@ -1349,7 +1349,7 @@ textarea {
    BRAWL STARS PROGRESSION: STARR DROPS, TROPHY ROAD & BRAWLER STATS
    ========================================================================= */
 
-.starr-orb-btn {
+.star-chest-btn {
   width: 168px;
   height: 168px;
   border-radius: 50%;
@@ -1361,26 +1361,26 @@ textarea {
   transition: transform 0.12s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-.starr-orb-btn img {
+.star-chest-btn img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
 }
 
-.starr-orb-btn:hover {
+.star-chest-btn:hover {
   transform: scale(1.05);
 }
 
-.starr-orb-btn:active {
+.star-chest-btn:active {
   transform: scale(0.93);
 }
 
-.starr-orb-btn.shake {
-  animation: starrOrbShake 320ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
+.star-chest-btn.shake {
+  animation: starChestShake 320ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
 }
 
-@keyframes starrOrbShake {
+@keyframes starChestShake {
   0% { transform: scale(0.9) rotate(0deg); }
   25% { transform: scale(1.1) rotate(-7deg); }
   50% { transform: scale(1.06) rotate(7deg); }
@@ -1388,7 +1388,7 @@ textarea {
   100% { transform: scale(1) rotate(0deg); }
 }
 
-.starr-cta-banner {
+.star-chest-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1402,7 +1402,7 @@ textarea {
   flex-wrap: wrap;
 }
 
-.trophy-road-strip {
+.level-road-strip {
   background: #ffffff;
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-card);
@@ -1411,14 +1411,14 @@ textarea {
   margin-bottom: 18px;
 }
 
-.trophy-milestones {
+.level-milestones {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
   margin-top: 10px;
 }
 
-.trophy-node {
+.level-node {
   text-align: center;
   padding: 7px 4px;
   border-radius: 10px;
@@ -1429,20 +1429,20 @@ textarea {
   color: var(--text-muted);
 }
 
-.trophy-node.reached {
+.level-node.reached {
   border-color: #fde68a;
   background: #fffbeb;
   color: #b45309;
 }
 
-.brawler-rarity-row {
+.stat-card-rarity-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
 }
 
-.brawler-rarity-pill {
+.stat-card-rarity-pill {
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
@@ -1454,7 +1454,7 @@ textarea {
   text-transform: uppercase;
 }
 
-.brawler-role-label {
+.stat-card-role-label {
   font-family: var(--font-display);
   font-size: 10px;
   font-weight: 700;
@@ -1463,20 +1463,20 @@ textarea {
   text-transform: uppercase;
 }
 
-.brawler-mini-stats {
+.stat-card-mini-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
 }
 
-.brawler-stat-pill {
+.stat-card-stat-pill {
   background: #f8fafc;
   border: 1px solid #eef2f6;
   border-radius: 8px;
   padding: 5px 6px;
 }
 
-.brawler-stat-head {
+.stat-card-stat-head {
   display: flex;
   justify-content: space-between;
   font-size: 9.5px;
@@ -1485,7 +1485,7 @@ textarea {
   text-transform: uppercase;
 }
 
-.brawler-stat-bar {
+.stat-card-stat-bar {
   height: 4px;
   border-radius: 999px;
   background: #e2e8f0;
@@ -1493,7 +1493,7 @@ textarea {
   overflow: hidden;
 }
 
-.brawler-stat-bar > span {
+.stat-card-stat-bar > span {
   display: block;
   height: 100%;
   border-radius: 999px;

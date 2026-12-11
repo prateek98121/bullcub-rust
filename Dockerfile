@@ -14,5 +14,8 @@ COPY --from=builder /app/target/release/bullcub-server /usr/local/bin/bullcub-se
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/static ./static
 ENV PORT=3000
+# All player and class data lives in /app/.data/bullcub.json. Mount a volume
+# here or it is lost on every redeploy:  docker run -v bullcub-data:/app/.data ...
+VOLUME /app/.data
 EXPOSE 3000
 CMD ["bullcub-server"]

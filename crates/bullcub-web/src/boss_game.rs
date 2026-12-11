@@ -1,5 +1,8 @@
 use crate::state::AppCtx;
-use bullcub_core::{boss_assets, boss_game_rounds, format_mc, BossWeather};
+use bullcub_core::{
+    boss_assets, boss_game_rounds, boss_month_returns, boss_verdict, format_mc, BossVerdict,
+    BossWeather, BOSS_STORM_LIMIT_PCT,
+};
 use leptos::prelude::*;
 use std::collections::BTreeMap;
 
@@ -9,6 +12,14 @@ struct RoundRecap {
     player_pct: f64,
     spy_pct: f64,
     headline: &'static str,
+}
+
+fn boss_reward(v: BossVerdict) -> u32 {
+    match v {
+        BossVerdict::Cleared => 150,
+        BossVerdict::Survived => 100,
+        BossVerdict::Busted => 50,
+    }
 }
 
 fn default_weights() -> BTreeMap<&'static str, i32> {
@@ -34,6 +45,9 @@ pub fn BossGameTab() -> impl IntoView {
     let balance_sum = RwSignal::new(0u32);
     let last_recap = RwSignal::new(None::<RoundRecap>);
     let reward_claimed = RwSignal::new(false);
+    // Each run gets its own random shocks, so replays play out differently.
+    let new_seed = || (js_sys::Math::random() * 9.0e15) as u64;
+    let run_seed = RwSignal::new(new_seed());
 
     let assets = boss_assets();
     let rounds = boss_game_rounds();
@@ -73,6 +87,8 @@ pub fn BossGameTab() -> impl IntoView {
         }
         let round = &rounds_play[idx];
         let w_map = weights.get();
+        let rets = boss_month_returns(idx, run_seed.get_untracked());
+        let ret_for = |sym: &str| rets.iter().find(|(s, _)| *s == sym).map(|(_, r)| *r).unwrap_or(0.0);
 
         let mut weighted_ret = 0.0_f64;
         let mut non_zero = 0u32;
@@ -81,11 +97,11 @@ pub fn BossGameTab() -> impl IntoView {
             if pct > 0 {
                 non_zero += 1;
             }
-            weighted_ret += (pct as f64 / 100.0) * round.return_for(a.symbol);
+            weighted_ret += (pct as f64 / 100.0) * ret_for(a.symbol);
         }
 
         let next_coins = (coins.get() * (1.0 + weighted_ret) * 100.0).round() / 100.0;
-        let spy_ret = round.return_for("SPY");
+        let spy_ret = ret_for("SPY");
         let next_spy = (spy_coins.get() * (1.0 + spy_ret) * 100.0).round() / 100.0;
 
         let next_peak = peak_coins.get().max(next_coins);
@@ -115,24 +131,24 @@ pub fn BossGameTab() -> impl IntoView {
 
         if next_idx >= rounds_play.len() && !reward_claimed.get() {
             reward_claimed.set(true);
-            let beat = next_coins >= next_spy;
-            let reward = if beat { 150 } else { 100 };
+            let verdict = boss_verdict(next_coins, next_spy, next_worst);
+            let reward = boss_reward(verdict);
             ctx.game_meta.update(|m| {
                 m.cub_stars += reward;
-                m.starr_drops_ready += 1;
+                m.chests_ready += 1;
                 m.boss_games_finished += 1;
             });
             ctx.pop_confetti();
-            ctx.show_toast(if beat {
-                format!("Boss Cleared! Beat S&P 500 → +{reward} ★ + 1 Starr Drop!")
-            } else {
-                format!("Boss Survived! +{reward} ★ + 1 Starr Drop!")
+            ctx.show_toast(match verdict {
+                BossVerdict::Cleared => format!("Boss Cleared! Beat the S&P 500 and stayed calm → +{reward} ★ + 1 Star Chest!"),
+                BossVerdict::Survived => format!("Boss Survived! +{reward} ★ + 1 Star Chest!"),
+                BossVerdict::Busted => format!("The storm got you (more than {BOSS_STORM_LIMIT_PCT:.0}% drop). +{reward} ★ + 1 Star Chest for finishing!"),
             });
-            ctx.fetch_classroom_sync();
         }
     };
 
     let restart = move |_| {
+        run_seed.set(new_seed());
         month_idx.set(0);
         weights.set(default_weights());
         coins.set(10_000.0);
@@ -150,12 +166,12 @@ pub fn BossGameTab() -> impl IntoView {
         <div class="stack">
             <div class="boss-hero">
                 <div class="boss-art-banner">
-                    <img src="/art/bullcub-storm-punk.jpg" alt="BullCub 10-Month Market Apocalypse Boss Stage" />
+                    <img src="/art/bullcub-storm-punk.webp" alt="BullCub 10-Month Market Apocalypse Boss Stage" />
                     <div class="boss-art-overlay">
                         <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap">
                             <div>
                                 <div class="duo-unit-kicker" style="background:#FF2A85;color:#FFFFFF">
-                                    {move || format!("5-MIN BOSS STAGE · ROOM {}", ctx.identity.get().class_code)}
+                                    {move || "5-MIN BOSS STAGE".to_string()}
                                 </div>
                                 <h1 class="duo-unit-title" style="margin-top:6px">"10-Month Market Apocalypse"</h1>
                                 <p style="margin:4px 0 0;font-size:13px;color:#E2E8F0;max-width:540px;font-weight:600">
@@ -227,7 +243,8 @@ pub fn BossGameTab() -> impl IntoView {
                 fallback=move || {
                     let c = coins.get();
                     let s = spy_coins.get();
-                    let beat = c >= s;
+                    let verdict = boss_verdict(c, s, worst_dip.get());
+                    let reward = boss_reward(verdict);
                     let g_pct = ((c - 10_000.0) / 10_000.0 * 1000.0).round() / 10.0;
                     let s_pct = ((s - 10_000.0) / 10_000.0 * 1000.0).round() / 10.0;
                     let calm = (100.0 - worst_dip.get() * 3.2).round().clamp(20.0, 100.0) as i32;
@@ -237,13 +254,13 @@ pub fn BossGameTab() -> impl IntoView {
                             <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px">
                                 <div>
                                     <span class="change-badge gain" style="margin-bottom:6px">
-                                        {format!("Challenge Complete · Earned +{} Cub Stars!", if beat { 150 } else { 100 })}
+                                        {format!("Challenge Complete · Earned +{reward} Cub Stars!")}
                                     </span>
                                     <h2 style="margin:4px 0 0;font-size:20px;font-weight:800">
-                                        {if beat {
-                                            format!("Awesome run, {}! You beat the S&P 500 Basket!", ctx.identity.get().nickname)
-                                        } else {
-                                            format!("Storm survived, {}! Check your 4 Podium Awards below:", ctx.identity.get().nickname)
+                                        {match verdict {
+                                            BossVerdict::Cleared => format!("Awesome run, {}! You beat the S&P 500 Basket without panicking!", ctx.identity.get().nickname),
+                                            BossVerdict::Survived => format!("Storm survived, {}! Check your 4 Podium Awards below:", ctx.identity.get().nickname),
+                                            BossVerdict::Busted => format!("Ouch, {}! Your pie dropped more than {BOSS_STORM_LIMIT_PCT:.0}% at one point. Try spreading it out.", ctx.identity.get().nickname),
                                         }}
                                     </h2>
                                 </div>
@@ -276,9 +293,9 @@ pub fn BossGameTab() -> impl IntoView {
                                 </div>
                                 <div class="stat-cell">
                                     <div class="stat-label">"✨ Locker Reward"</div>
-                                    <div class="stat-value">{format!("+{} ★", if beat { 150 } else { 100 })}</div>
+                                    <div class="stat-value">{format!("+{reward} ★")}</div>
                                     <div style="font-size:12px;color:var(--text-secondary);margin-top:4px">
-                                        "Plus +1 Starr Drop waiting on The Path!"
+                                        "Plus +1 Star Chest waiting on The Path!"
                                     </div>
                                 </div>
                             </div>
@@ -372,17 +389,19 @@ pub fn BossGameTab() -> impl IntoView {
                                 {move || if ctx.teacher_paced.get() {
                                     format!("Teacher-Paced · Unlocked up to Month {}/10", ctx.unlocked_boss_month.get())
                                 } else {
-                                    "Max 60% per pick · Unallocated coins stay safe in Reserve".to_string()
+                                    format!("Max 60% per pick · Drop more than {BOSS_STORM_LIMIT_PCT:.0}% and the storm wins · Every run is different")
                                 }}
                             </span>
                             <div style="display:flex;gap:8px;flex-wrap:wrap">
-                                <button
-                                    type="button"
-                                    class="btn-secondary"
-                                    on:click=move |_| ctx.show_teacher_console.set(true)
-                                >
-                                    "Teacher Controls"
-                                </button>
+                                <Show when=move || ctx.identity.get().is_teacher()>
+                                    <button
+                                        type="button"
+                                        class="btn-secondary"
+                                        on:click=move |_| ctx.show_teacher_console.set(true)
+                                    >
+                                        "Teacher Controls"
+                                    </button>
+                                </Show>
                                 <button
                                     id="boss-play-month-btn"
                                     type="button"

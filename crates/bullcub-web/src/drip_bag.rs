@@ -1,8 +1,6 @@
 use crate::avatar::BullCubAvatar;
 use crate::state::AppCtx;
-use bullcub_core::{
-    cancel_order, format_mc, locker_items, CosmeticId, OrderSide, OrderStatus, SimState,
-};
+use bullcub_core::{format_mc, locker_items, CosmeticId, OrderSide, OrderStatus};
 use leptos::prelude::*;
 
 #[component]
@@ -34,20 +32,15 @@ pub fn DripBagTab() -> impl IntoView {
         if let Some(msg) = toast_msg {
             ctx.show_toast(msg);
         }
-        ctx.fetch_classroom_sync();
     };
 
-    let reset_portfolio = move |_| {
-        ctx.sim_state.set(SimState::default());
-        ctx.show_toast("Market Coins reset to 10,000.00 MC.");
-        ctx.fetch_classroom_sync();
-    };
+    let reset_portfolio = move |_| ctx.reset_portfolio();
 
     view! {
         <div class="stack">
             <div class="duo-unit-banner gold">
                 <div>
-                    <div class="duo-unit-kicker">"DRIP BAG · PORTFOLIO & BRAWLER LOCKER"</div>
+                    <div class="duo-unit-kicker">"DRIP BAG · PORTFOLIO & LOCKER"</div>
                     <h1 class="duo-unit-title">"Your Bag, Your Titles, Your Drip."</h1>
                 </div>
                 <div class="segmented" style="background:rgba(255,255,255,0.22);border:1px solid rgba(255,255,255,0.35)">
@@ -74,7 +67,7 @@ pub fn DripBagTab() -> impl IntoView {
                     let items_view = items.clone();
                     view! {
                         <div class="stack">
-                            // Brawler Companion & Locker Cosmetics
+                            // Companion & Locker Cosmetics
                             <div class="panel panel-pad">
                                 <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:16px">
                                     <div style="display:flex;align-items:center;gap:14px">
@@ -130,11 +123,11 @@ pub fn DripBagTab() -> impl IntoView {
                                 </div>
                             </div>
 
-                            // Brawl Stars Mastery Titles
+                            // Titles
                             <div class="panel panel-pad">
-                                <h2 class="panel-title" style="margin-bottom:4px">"🏆 Mastery Titles"</h2>
+                                <h2 class="panel-title" style="margin-bottom:4px">"🏆 Titles"</h2>
                                 <div class="panel-subtitle" style="margin-bottom:12px">
-                                    "Unlock rare titles by cracking Starr Drops on The Path — flex yours on your profile card!"
+                                    "Each Star Chest unlocks the next title — flex yours on your profile card!"
                                 </div>
                                 <div style="display:flex;gap:8px;flex-wrap:wrap">
                                     {move || ctx.game_meta.get().owned_titles.into_iter().map(|t| {
@@ -289,10 +282,7 @@ pub fn DripBagTab() -> impl IntoView {
                                                                 type="button"
                                                                 class="btn-secondary"
                                                                 style="padding:4px 10px;font-size:11.5px"
-                                                                on:click=move |_| {
-                                                                    ctx.sim_state.update(|s| *s = cancel_order(s, &oid));
-                                                                    ctx.show_toast("Target order canceled and Market Coins returned.");
-                                                                }
+                                                                on:click=move |_| ctx.cancel_order(oid.clone())
                                                             >
                                                                 "Cancel"
                                                             </button>

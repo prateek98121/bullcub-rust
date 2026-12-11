@@ -102,7 +102,7 @@ pub fn LearnPathTab() -> impl IntoView {
     };
 
     let offsets = ["", "offset-left", "", "offset-right", ""];
-    let trophy_tiers = [
+    let level_tiers = [
         (150u32, "Bronze", "🥉"),
         (400u32, "Gold", "🥇"),
         (700u32, "Diamond", "💎"),
@@ -137,35 +137,35 @@ pub fn LearnPathTab() -> impl IntoView {
                     </button>
                 </div>
 
-                // Brawl Stars Interactive STARR DROP Banner
-                <Show when={move || ctx.game_meta.get().starr_drops_ready > 0}>
-                    <div class="starr-cta-banner">
+                // Star Chest banner
+                <Show when={move || ctx.game_meta.get().chests_ready > 0}>
+                    <div class="star-chest-banner">
                         <div style="display:flex;align-items:center;gap:12px">
                             <img
-                                src="/art/bullcub-starr-drop.jpg"
-                                alt="Starr Drop Ready"
+                                src="/art/bullcub-star-chest.webp"
+                                alt="Star Chest ready"
                                 style="width:54px;height:54px;border-radius:50%;border:2.5px solid #FFD000;box-shadow:0 0 18px rgba(255,208,0,0.5);object-fit:cover"
                             />
                             <div>
                                 <div style="font-family:var(--font-display);font-size:16px;font-weight:900;color:#926000">
                                     {move || {
-                                        let n = ctx.game_meta.get().starr_drops_ready;
-                                        format!("{n} STARR DROP{} READY!!", if n > 1 { "S" } else { "" })
+                                        let n = ctx.game_meta.get().chests_ready;
+                                        format!("{n} STAR CHEST{} READY!", if n > 1 { "S" } else { "" })
                                     }}
                                 </div>
                                 <div style="font-size:12.5px;font-weight:700;color:#475569">
-                                    "Tap 4× to upgrade rarity (Rare → Legendary) for Cub Stars & Mastery Titles!"
+                                    "Open it for Cub Stars and your next title!"
                                 </div>
                             </div>
                         </div>
                         <button
-                            id="open-starr-drop-btn"
+                            id="open-star-chest-btn"
                             type="button"
                             class="duo-btn-green"
                             style="background:#f59e0b;color:#ffffff;box-shadow:0 3px 0 #d97706"
-                            on:click=move |_| ctx.show_starr_drop.set(true)
+                            on:click=move |_| ctx.show_star_chest.set(true)
                         >
-                            "⭐ Open Drop"
+                            "⭐ Open Chest"
                         </button>
                     </div>
                 </Show>
@@ -173,7 +173,7 @@ pub fn LearnPathTab() -> impl IntoView {
                 // Rockstar BullCub Speech Callout
                 <div class="duo-mascot-callout">
                     <div class="duo-mascot-art-frame">
-                        <img src="/art/bullcub-rockstar.jpg" alt="BullCub Rockstar Mascot" />
+                        <img src="/art/bullcub-rockstar.webp" alt="BullCub Rockstar Mascot" />
                     </div>
                     <div class="duo-speech-bubble">
                         <div style="font-size:10.5px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:var(--duo-green-dark);margin-bottom:4px">
@@ -193,14 +193,14 @@ pub fn LearnPathTab() -> impl IntoView {
                     </div>
                 </div>
 
-                // Brawl Stars Trophy Road Strip
-                <div class="trophy-road-strip">
+                // Level Road strip
+                <div class="level-road-strip">
                     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:7px">
                         <span style="font-family:var(--font-display);font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#b45309">
-                            "🏆 Trophy Road"
+                            "🏆 Level Road"
                         </span>
                         <span class="mono" style="font-size:12.5px;font-weight:700;color:#0f172a">
-                            {move || format!("{} / 1,000 Trophies", ctx.progress().xp)}
+                            {move || format!("{} / 1,000 XP", ctx.progress().xp)}
                         </span>
                     </div>
                     <div class="duo-progress-track">
@@ -212,10 +212,10 @@ pub fn LearnPathTab() -> impl IntoView {
                             }
                         />
                     </div>
-                    <div class="trophy-milestones">
-                        {trophy_tiers.into_iter().map(|(req, label, emoji)| {
+                    <div class="level-milestones">
+                        {level_tiers.into_iter().map(|(req, label, emoji)| {
                             view! {
-                                <div class={move || if ctx.progress().xp >= req { "trophy-node reached" } else { "trophy-node" }}>
+                                <div class={move || if ctx.progress().xp >= req { "level-node reached" } else { "level-node" }}>
                                     <div>{emoji} " " {label}</div>
                                     <div class="mono" style="font-size:10px;opacity:0.78">{req}</div>
                                 </div>
@@ -313,17 +313,16 @@ pub fn LearnPathTab() -> impl IntoView {
                                     m.cub_stars += if correct { ch_stars } else { 10 };
                                     if correct {
                                         m.streak += 1;
-                                        m.starr_drops_ready += 1;
+                                        m.chests_ready += 1;
                                     }
                                 }
                             });
                             if correct {
                                 ctx.pop_confetti();
-                                ctx.show_toast(format!("W call! +{ch_stars} ★ + 1 Starr Drop!"));
+                                ctx.show_toast(format!("W call! +{ch_stars} ★ + 1 Star Chest!"));
                             } else {
                                 ctx.show_toast("L take — skill issue. +10 ★ for not rage-quitting.");
                             }
-                            ctx.fetch_classroom_sync();
                         };
 
                         let opts = [
@@ -342,7 +341,7 @@ pub fn LearnPathTab() -> impl IntoView {
                                                 "Patch Notes: Buffed or Nerfed?"
                                             </div>
                                             <div style="font-size:12px;font-weight:500;color:var(--text-secondary)">
-                                                "Call how this headline hits the stock — nail it for Cub Stars + Starr Drop!"
+                                                "Call how this headline hits the stock — nail it for Cub Stars + a Star Chest!"
                                             </div>
                                         </div>
                                     </div>
@@ -424,7 +423,7 @@ pub fn LearnPathTab() -> impl IntoView {
                 </div>
             </div>
 
-            // Right Rail: Brawler Profile Card + Daily Quests + Zero-Cash Promise
+            // Right Rail: Profile Card + Daily Quests + Zero-Cash Promise
             <aside class="stack">
                 <div class="duo-card panel-pad">
                     <div style="display:flex;align-items:center;gap:14px">
@@ -543,7 +542,7 @@ pub fn LearnPathTab() -> impl IntoView {
                         "⚡ ZERO REAL CASH. ALL BRAGGING RIGHTS."
                     </div>
                     <p style="margin:6px 0 0;font-size:12.5px;font-weight:600;color:var(--text-secondary);line-height:1.45">
-                        "No pay-to-win, no credit cards, no emails. Earn " <strong>"Starr Drops"</strong> " & "
+                        "No pay-to-win, no credit cards, no emails. Earn " <strong>"Star Chests"</strong> " & "
                         <strong>"Cub Stars (★)"</strong> " strictly from smart market moves. Powered 100% by "
                         <strong>"Rust + WASM"</strong> "."
                     </p>
