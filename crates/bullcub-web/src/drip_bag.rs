@@ -97,7 +97,7 @@ pub fn DripBagTab() -> impl IntoView {
                                         view! {
                                             <button
                                                 type="button"
-                                                class=move || if ctx.game_meta.get().equipped_cosmetic == id { "locker-card equipped" } else { "locker-card" }
+                                                class=move || if ctx.game_meta.get().equipped_cosmetic == id { "locker-item equipped" } else { "locker-item" }
                                                 disabled=move || {
                                                     let m = ctx.game_meta.get();
                                                     !m.unlocked_cosmetics.contains(&id) && m.cub_stars < cost
@@ -127,7 +127,7 @@ pub fn DripBagTab() -> impl IntoView {
                             <div class="panel panel-pad">
                                 <h2 class="panel-title" style="margin-bottom:4px">"🏆 Titles"</h2>
                                 <div class="panel-subtitle" style="margin-bottom:12px">
-                                    "Each Star Chest unlocks the next title — flex yours on your profile card!"
+                                    "Each Star Chest unlocks the next title — show yours off on your profile card!"
                                 </div>
                                 <div style="display:flex;gap:8px;flex-wrap:wrap">
                                     {move || ctx.game_meta.get().owned_titles.into_iter().map(|t| {
@@ -169,7 +169,7 @@ pub fn DripBagTab() -> impl IntoView {
                             <div class="stat-value">{move || format_mc(ctx.metrics().invested_value, 2)}</div>
                         </div>
                         <div class="stat-cell">
-                            <div class="stat-label">"Aura / Calm Score"</div>
+                            <div class="stat-label">"Calm Score"</div>
                             <div class="stat-value">{move || format!("{} / 100", ctx.metrics().calm_score)}</div>
                         </div>
                     </div>
@@ -178,8 +178,17 @@ pub fn DripBagTab() -> impl IntoView {
                     <div class="panel panel-pad">
                         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px">
                             <h2 class="panel-title">"Active Squad Positions"</h2>
-                            <button type="button" class="btn-secondary" on:click=reset_portfolio>
-                                "↻ Reset to 10,000 MC"
+                            <button
+                                type="button"
+                                class="btn-secondary"
+                                disabled=move || ctx.resets_locked.get()
+                                on:click=reset_portfolio
+                            >
+                                {move || if ctx.resets_locked.get() {
+                                    "🔒 Resets Locked by Teacher"
+                                } else {
+                                    "↻ Reset to 10,000 MC"
+                                }}
                             </button>
                         </div>
 
@@ -194,105 +203,109 @@ pub fn DripBagTab() -> impl IntoView {
                                 }.into_any();
                             }
                             view! {
-                                <table class="data-table">
-                                    <thead>
-                                        <tr>
-                                            <th>"Brand"</th>
-                                            <th>"Slices"</th>
-                                            <th>"Avg Cost"</th>
-                                            <th>"Live Price"</th>
-                                            <th>"Value"</th>
-                                            <th>"P&L"</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {sim.positions.values().cloned().map(|pos| {
-                                            let px = quotes.get(&pos.symbol).map(|q| q.price).unwrap_or(pos.avg_cost);
-                                            let val = pos.quantity * px;
-                                            let pnl = (px - pos.avg_cost) * pos.quantity;
-                                            let sym_click = pos.symbol.clone();
-                                            view! {
-                                                <tr style="cursor:pointer" on:click=move |_| ctx.open_brand(&sym_click)>
-                                                    <td class="mono" style="font-weight:700">{pos.symbol}</td>
-                                                    <td class="mono">{format!("{:.3}", pos.quantity)}</td>
-                                                    <td class="mono">{format_mc(pos.avg_cost, 2)}</td>
-                                                    <td class="mono">{format_mc(px, 2)}</td>
-                                                    <td class="mono" style="font-weight:700">{format_mc(val, 2)}</td>
-                                                    <td>
-                                                        <span class={if pnl >= 0.0 { "change-badge gain" } else { "change-badge loss" }}>
-                                                            {format!("{}{}", if pnl >= 0.0 { "+" } else { "" }, format_mc(pnl, 2))}
-                                                        </span>
-                                                    </td>
-                                                </tr>
-                                            }
-                                        }).collect_view()}
-                                    </tbody>
-                                </table>
+                                <div class="table-wrap">
+                                    <table class="data-table">
+                                        <thead>
+                                            <tr>
+                                                <th>"Brand"</th>
+                                                <th>"Slices"</th>
+                                                <th>"Avg Cost"</th>
+                                                <th>"Live Price"</th>
+                                                <th>"Value"</th>
+                                                <th>"P&L"</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {sim.positions.values().cloned().map(|pos| {
+                                                let px = quotes.get(&pos.symbol).map(|q| q.price).unwrap_or(pos.avg_cost);
+                                                let val = pos.quantity * px;
+                                                let pnl = (px - pos.avg_cost) * pos.quantity;
+                                                let sym_click = pos.symbol.clone();
+                                                view! {
+                                                    <tr style="cursor:pointer" on:click=move |_| ctx.open_brand(&sym_click)>
+                                                        <td class="mono" style="font-weight:700">{pos.symbol}</td>
+                                                        <td class="mono">{format!("{:.3}", pos.quantity)}</td>
+                                                        <td class="mono">{format_mc(pos.avg_cost, 2)}</td>
+                                                        <td class="mono">{format_mc(px, 2)}</td>
+                                                        <td class="mono" style="font-weight:700">{format_mc(val, 2)}</td>
+                                                        <td>
+                                                            <span class={if pnl >= 0.0 { "change-badge gain" } else { "change-badge loss" }}>
+                                                                {format!("{}{}", if pnl >= 0.0 { "+" } else { "" }, format_mc(pnl, 2))}
+                                                            </span>
+                                                        </td>
+                                                    </tr>
+                                                }
+                                            }).collect_view()}
+                                        </tbody>
+                                    </table>
+                                </div>
                             }.into_any()
                         }}
                     </div>
 
                     // Open Target Orders + Order Journal
                     <div class="panel panel-pad">
-                        <h2 class="panel-title" style="margin-bottom:10px">"Order History & Hot Takes"</h2>
+                        <h2 class="panel-title" style="margin-bottom:10px">"Order History & Reflections"</h2>
                         {move || {
                             let orders = ctx.sim_state.get().orders;
                             if orders.is_empty() {
                                 return view! {
                                     <div style="padding:18px;text-align:center;color:var(--text-muted);font-size:13px">
-                                        "Your executed trades and “Why This Pick?” hot takes will show up here."
+                                        "Your executed trades and “Why This Pick?” reflections will show up here."
                                     </div>
                                 }.into_any();
                             }
                             view! {
-                                <table class="data-table">
-                                    <thead>
-                                        <tr>
-                                            <th>"Order"</th>
-                                            <th>"Status"</th>
-                                            <th>"Reason"</th>
-                                            <th>"Hot Take"</th>
-                                            <th>"Action"</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {orders.into_iter().take(20).map(|o| {
-                                            let oid = o.id.clone();
-                                            let is_open = o.status == OrderStatus::Open;
-                                            let side_txt = if o.side == OrderSide::Buy { "BUY" } else { "SELL" };
-                                            view! {
-                                                <tr>
-                                                    <td class="mono" style="font-weight:700">
-                                                        {format!("{side_txt} {} ({:.2})", o.symbol, o.quantity)}
-                                                    </td>
-                                                    <td>
-                                                        <span class=match o.status {
-                                                            OrderStatus::Filled => "change-badge gain",
-                                                            OrderStatus::Open => "meta-tag",
-                                                            OrderStatus::Canceled => "change-badge loss",
-                                                        }>
-                                                            {format!("{:?}", o.status).to_uppercase()}
-                                                        </span>
-                                                    </td>
-                                                    <td><span class="meta-tag">{o.thesis_tag}</span></td>
-                                                    <td style="font-size:12.5px">{o.thesis_note}</td>
-                                                    <td>
-                                                        {is_open.then(|| view! {
-                                                            <button
-                                                                type="button"
-                                                                class="btn-secondary"
-                                                                style="padding:4px 10px;font-size:11.5px"
-                                                                on:click=move |_| ctx.cancel_order(oid.clone())
-                                                            >
-                                                                "Cancel"
-                                                            </button>
-                                                        })}
-                                                    </td>
-                                                </tr>
-                                            }
-                                        }).collect_view()}
-                                    </tbody>
-                                </table>
+                                <div class="table-wrap">
+                                    <table class="data-table">
+                                        <thead>
+                                            <tr>
+                                                <th>"Order"</th>
+                                                <th>"Status"</th>
+                                                <th>"Reason"</th>
+                                                <th>"Reflection"</th>
+                                                <th>"Action"</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {orders.into_iter().take(20).map(|o| {
+                                                let oid = o.id.clone();
+                                                let is_open = o.status == OrderStatus::Open;
+                                                let side_txt = if o.side == OrderSide::Buy { "BUY" } else { "SELL" };
+                                                view! {
+                                                    <tr>
+                                                        <td class="mono" style="font-weight:700">
+                                                            {format!("{side_txt} {} ({:.2})", o.symbol, o.quantity)}
+                                                        </td>
+                                                        <td>
+                                                            <span class=match o.status {
+                                                                OrderStatus::Filled => "change-badge gain",
+                                                                OrderStatus::Open => "meta-tag",
+                                                                OrderStatus::Canceled => "change-badge loss",
+                                                            }>
+                                                                {format!("{:?}", o.status).to_uppercase()}
+                                                            </span>
+                                                        </td>
+                                                        <td><span class="meta-tag">{o.thesis_tag}</span></td>
+                                                        <td style="font-size:12.5px">{o.thesis_note}</td>
+                                                        <td>
+                                                            {is_open.then(|| view! {
+                                                                <button
+                                                                    type="button"
+                                                                    class="btn-secondary"
+                                                                    style="padding:4px 10px;font-size:11.5px"
+                                                                    on:click=move |_| ctx.cancel_order(oid.clone())
+                                                                >
+                                                                    "Cancel"
+                                                                </button>
+                                                            })}
+                                                        </td>
+                                                    </tr>
+                                                }
+                                            }).collect_view()}
+                                        </tbody>
+                                    </table>
+                                </div>
                             }.into_any()
                         }}
                     </div>

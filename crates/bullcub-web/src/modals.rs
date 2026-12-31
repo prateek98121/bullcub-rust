@@ -129,6 +129,15 @@ pub fn StarChestModal() -> impl IntoView {
     }
 }
 
+fn copy_to_clipboard(text: &str) -> bool {
+    if let Some(win) = web_sys::window() {
+        let clip = win.navigator().clipboard();
+        let _ = clip.write_text(text);
+        return true;
+    }
+    false
+}
+
 #[component]
 pub fn ClassroomModal() -> impl IntoView {
     let ctx = expect_context::<AppCtx>();
@@ -138,6 +147,7 @@ pub fn ClassroomModal() -> impl IntoView {
     let grade_in = RwSignal::new(ctx.game_meta.get_untracked().grade);
     let custom_name = RwSignal::new(String::new());
     let key_in = RwSignal::new(String::new());
+    let transfer_in = RwSignal::new(String::new());
     let form_err = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
 
@@ -162,6 +172,23 @@ pub fn ClassroomModal() -> impl IntoView {
                     ctx.game_meta.update(|m| m.grade = g.clone());
                     ctx.show_class_modal.set(false);
                     ctx.show_toast(format!("Joined class {code} as {nick} ({g} Grade)!"));
+                }
+                Err(e) => form_err.set(Some(e)),
+            }
+        });
+    };
+
+    let restore_device = move |_| {
+        let code = transfer_in.get_untracked();
+        form_err.set(None);
+        busy.set(true);
+        spawn_local(async move {
+            let res = ctx.restore_transfer_code(code).await;
+            busy.set(false);
+            match res {
+                Ok(()) => {
+                    ctx.show_class_modal.set(false);
+                    ctx.show_toast("Portfolio & class restored on this device!");
                 }
                 Err(e) => form_err.set(Some(e)),
             }
@@ -275,6 +302,40 @@ pub fn ClassroomModal() -> impl IntoView {
                     </button>
 
                     <div style="border-top:1px solid var(--border-subtle);padding-top:12px;display:flex;flex-direction:column;gap:8px">
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                            <span style="font-size:12px;font-weight:700;color:var(--text-secondary)">"Switching Chromebooks?"</span>
+                            <button
+                                type="button"
+                                class="btn-secondary"
+                                style="padding:5px 10px;font-size:11.5px"
+                                on:click=move |_| {
+                                    let tok = ctx.identity.get_untracked().token;
+                                    if tok.is_empty() {
+                                        ctx.show_toast("Connect to BullCub first to get a Transfer Code.");
+                                    } else {
+                                        copy_to_clipboard(&tok);
+                                        ctx.show_toast("Copied your private Transfer Code! Keep it secret.");
+                                    }
+                                }
+                            >
+                                "📋 Copy My Transfer Code"
+                            </button>
+                        </div>
+                        <div style="display:flex;gap:8px">
+                            <input
+                                type="text"
+                                class="field-input mono"
+                                placeholder="Paste Transfer Code to restore portfolio"
+                                prop:value=move || transfer_in.get()
+                                on:input=move |ev| transfer_in.set(event_target_value(&ev))
+                            />
+                            <button type="button" class="btn-secondary" disabled=move || busy.get() on:click=restore_device>
+                                "Restore"
+                            </button>
+                        </div>
+                    </div>
+
+                    <div style="border-top:1px solid var(--border-subtle);padding-top:12px;display:flex;flex-direction:column;gap:8px">
                         <div style="font-size:12px;font-weight:700;color:var(--text-secondary)">"Teacher Tools"</div>
                         <input
                             type="text"
@@ -343,6 +404,7 @@ fn trigger_csv_download(filename: &str, content: &str) {
 pub fn TeacherConsoleModal() -> impl IntoView {
     let ctx = expect_context::<AppCtx>();
     let filter_text = RwSignal::new(String::new());
+    let show_key = RwSignal::new(false);
 
     let export_reflections = move |_| {
         let code = ctx.identity.get_untracked().class_code;
@@ -377,7 +439,7 @@ pub fn TeacherConsoleModal() -> impl IntoView {
     let export_gradebook = move |_| {
         let code = ctx.identity.get_untracked().class_code;
         let members = ctx.room_members.get_untracked();
-        let mut lines = vec!["ClassCode,Nickname,Grade,MarketCoins,GrowthPct,CalmScore,Positions,FilledTrades,LastActive".to_string()];
+        let mut lines = vec!["ClassCode,Nickname,Grade,MarketCoins,GrowthPct,CalmScore,Positions,FilledTrades,Resets,LastActive".to_string()];
         for m in members {
             lines.push(
                 [
@@ -389,6 +451,7 @@ pub fn TeacherConsoleModal() -> impl IntoView {
                     m.calm_score.to_string(),
                     m.positions.to_string(),
                     m.filled_trades.to_string(),
+                    m.reset_count.to_string(),
                     m.last_active,
                 ]
                 .iter()
@@ -435,10 +498,40 @@ pub fn TeacherConsoleModal() -> impl IntoView {
                     }
                 >
                 <div class="modal-body" style="gap:16px">
-                    <div class="helper-box" style="font-size:12.5px">
-                        "Class code for students: " <strong class="mono">{move || ctx.identity.get().class_code}</strong>
-                        " · Your teacher key (keep it private, you need it on other devices): "
-                        <strong class="mono">{move || ctx.identity.get().teacher_key}</strong>
+                    <div class="helper-box" style="font-size:12.5px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+                        <div>
+                            "Class code for students: " <strong class="mono">{move || ctx.identity.get().class_code}</strong>
+                            " · Teacher key (hidden for projector safety): "
+                            <strong class="mono">
+                                {move || if show_key.get() {
+                                    ctx.identity.get().teacher_key
+                                } else {
+                                    "••••••••••••••••".to_string()
+                                }}
+                            </strong>
+                        </div>
+                        <div style="display:flex;gap:6px;flex-wrap:wrap">
+                            <button
+                                type="button"
+                                class="btn-secondary"
+                                style="padding:4px 10px;font-size:11.5px"
+                                on:click=move |_| show_key.update(|v| *v = !*v)
+                            >
+                                {move || if show_key.get() { "🙈 Hide Key" } else { "👁 Show Key" }}
+                            </button>
+                            <button
+                                type="button"
+                                class="btn-secondary"
+                                style="padding:4px 10px;font-size:11.5px"
+                                on:click=move |_| {
+                                    let k = ctx.identity.get_untracked().teacher_key;
+                                    copy_to_clipboard(&k);
+                                    ctx.show_toast("Copied secret teacher key to clipboard.");
+                                }
+                            >
+                                "📋 Copy Key"
+                            </button>
+                        </div>
                     </div>
                     <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px">
                         <div class="stat-cell">
@@ -469,12 +562,12 @@ pub fn TeacherConsoleModal() -> impl IntoView {
                         </div>
                     </div>
 
-                    // Live Kahoot-Style Pacing Deck
+                    // Live Kahoot-Style Pacing & Classroom Controls Deck
                     <div style="padding:14px 16px;border-radius:14px;background:#0f172a;color:#fff;display:flex;flex-direction:column;gap:12px">
                         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
                             <div>
                                 <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#fcd34d">
-                                    "Live Classroom Pacing (Kahoot Style)"
+                                    "Live Classroom Pacing & Guardrails"
                                 </div>
                                 <div style="font-size:15px;font-weight:700;margin-top:2px">
                                     {move || if ctx.teacher_paced.get() {
@@ -485,18 +578,32 @@ pub fn TeacherConsoleModal() -> impl IntoView {
                                 </div>
                             </div>
 
-                            <label style="display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:8px;background:rgba(255,255,255,0.12);cursor:pointer;font-size:12.5px;font-weight:600">
-                                <input
-                                    id="teacher-paced-toggle"
-                                    type="checkbox"
-                                    prop:checked=move || ctx.teacher_paced.get()
-                                    on:change=move |ev| {
-                                        let checked = event_target_checked(&ev);
-                                        ctx.update_pacing(Some(checked), None, None);
-                                    }
-                                />
-                                "Teacher-Paced Mode"
-                            </label>
+                            <div style="display:flex;gap:8px;flex-wrap:wrap">
+                                <label style="display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:8px;background:rgba(255,255,255,0.12);cursor:pointer;font-size:12.5px;font-weight:600">
+                                    <input
+                                        id="teacher-paced-toggle"
+                                        type="checkbox"
+                                        prop:checked=move || ctx.teacher_paced.get()
+                                        on:change=move |ev| {
+                                            let checked = event_target_checked(&ev);
+                                            ctx.update_pacing(Some(checked), None, None);
+                                        }
+                                    />
+                                    "Teacher-Paced Boss"
+                                </label>
+                                <label style="display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:8px;background:rgba(255,255,255,0.12);cursor:pointer;font-size:12.5px;font-weight:600">
+                                    <input
+                                        id="teacher-lock-resets-toggle"
+                                        type="checkbox"
+                                        prop:checked=move || ctx.resets_locked.get()
+                                        on:change=move |ev| {
+                                            let checked = event_target_checked(&ev);
+                                            ctx.update_resets_locked(checked);
+                                        }
+                                    />
+                                    "🔒 Lock Resets"
+                                </label>
+                            </div>
                         </div>
 
                         <Show when=move || ctx.teacher_paced.get()>
@@ -580,7 +687,7 @@ pub fn TeacherConsoleModal() -> impl IntoView {
                             on:input=move |ev| filter_text.set(event_target_value(&ev))
                         />
 
-                        <div class="panel" style="max-height:240px;overflow-y:auto">
+                        <div class="panel table-wrap" style="max-height:240px;overflow-y:auto">
                             {move || {
                                 let q = filter_text.get().trim().to_lowercase();
                                 let filtered: Vec<_> = ctx.room_reflections.get().into_iter().filter(|r| {
@@ -656,6 +763,62 @@ pub fn TeacherConsoleModal() -> impl IntoView {
                                                     </td>
                                                 </tr>
                                             }}).collect_view()}
+                                        </tbody>
+                                    </table>
+                                }.into_any()
+                            }}
+                        </div>
+                    </div>
+
+                    // Class Roster Management (free stuck nicknames from wiped Chromebooks)
+                    <div>
+                        <h3 class="panel-title">"Class Roster & Nickname Recovery"</h3>
+                        <div class="panel-subtitle" style="margin-bottom:8px">
+                            "Remove a nickname if a student switched Chromebooks without their Transfer Code and needs to rejoin."
+                        </div>
+                        <div class="panel table-wrap" style="max-height:190px;overflow-y:auto">
+                            {move || {
+                                let members = ctx.room_members.get();
+                                if members.is_empty() {
+                                    return view! {
+                                        <div style="padding:16px;text-align:center;color:var(--text-muted);font-size:13px">
+                                            "No students have joined yet."
+                                        </div>
+                                    }.into_any();
+                                }
+                                view! {
+                                    <table class="data-table">
+                                        <thead>
+                                            <tr>
+                                                <th>"Nickname"</th>
+                                                <th>"Coins"</th>
+                                                <th>"Calm"</th>
+                                                <th>"Resets"</th>
+                                                <th>"Action"</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {members.into_iter().map(|m| {
+                                                let nick_rm = m.nickname.clone();
+                                                view! {
+                                                    <tr>
+                                                        <td class="mono" style="font-weight:700">{m.nickname} " (" {m.grade} ")"</td>
+                                                        <td class="mono">{format_mc(m.equity, 0)}</td>
+                                                        <td class="mono">{format!("{}/100", m.calm_score)}</td>
+                                                        <td class="mono">{m.reset_count}</td>
+                                                        <td>
+                                                            <button
+                                                                type="button"
+                                                                class="btn-secondary"
+                                                                style="padding:4px 10px;font-size:11.5px"
+                                                                on:click=move |_| ctx.remove_member(nick_rm.clone())
+                                                            >
+                                                                "Remove"
+                                                            </button>
+                                                        </td>
+                                                    </tr>
+                                                }
+                                            }).collect_view()}
                                         </tbody>
                                     </table>
                                 }.into_any()

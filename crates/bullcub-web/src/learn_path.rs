@@ -38,7 +38,7 @@ pub fn LearnPathTab() -> impl IntoView {
                 id: "shield",
                 emoji: "🛡️",
                 title: "Grab a 500-Company Shield",
-                sub: "Own 500 giants at once so 1 flop can't cook you",
+                sub: "Own 500 top US companies at once so 1 drop can't sink your bag",
                 stars: 80,
                 done: m.has_basket,
                 is_boss: false,
@@ -55,8 +55,8 @@ pub fn LearnPathTab() -> impl IntoView {
             PathStep {
                 id: "thesis",
                 emoji: "✍️",
-                title: "Drop a Hot Take (\"Why?\")",
-                sub: "Explain your pick in 1 real sentence — zero guessing",
+                title: "Write a 1-Sentence Reason (\"Why?\")",
+                sub: "Explain your pick in one clear sentence — no blind guessing",
                 stars: 70,
                 done: notes >= 1,
                 is_boss: false,
@@ -64,8 +64,8 @@ pub fn LearnPathTab() -> impl IntoView {
             PathStep {
                 id: "patch",
                 emoji: "⚡",
-                title: "Call 1 Patch Note Headline",
-                sub: "Buffed, Nerfed, or Zero Chill? Score Cub Stars + Drop",
+                title: "Call 1 Market News Headline",
+                sub: "Up, Down, or Bouncy? Score Cub Stars + a Star Chest",
                 stars: 60,
                 done: !meta.completed_headlines.is_empty(),
                 is_boss: false,
@@ -103,10 +103,11 @@ pub fn LearnPathTab() -> impl IntoView {
 
     let offsets = ["", "offset-left", "", "offset-right", ""];
     let level_tiers = [
-        (150u32, "Bronze", "🥉"),
-        (400u32, "Gold", "🥇"),
-        (700u32, "Diamond", "💎"),
-        (1000u32, "Masters", "👑"),
+        (150u32, "Explorer", "🥉"),
+        (350u32, "Builder", "🥈"),
+        (650u32, "Analyst", "🥇"),
+        (1000u32, "Captain", "💎"),
+        (1500u32, "Master", "👑"),
     ];
 
     let level_sig = Signal::derive(move || ctx.progress().level);
@@ -126,14 +127,21 @@ pub fn LearnPathTab() -> impl IntoView {
                                 format!("SEASON 01 · {g} GRADE · {done}/{} CLEARED", steps.len())
                             }}
                         </div>
-                        <h1 class="duo-unit-title">"Lock In. Don’t Get Cooked."</h1>
+                        <h1 class="duo-unit-title">"Build Smart. Stay Calm."</h1>
                     </div>
                     <button
                         type="button"
                         class="duo-guide-btn"
                         on:click=move |_| ctx.show_class_modal.set(true)
                     >
-                        {move || format!("Room {}", ctx.identity.get().class_code)}
+                        {move || {
+                            let code = ctx.identity.get().class_code;
+                            if code.is_empty() {
+                                "Join a class".to_string()
+                            } else {
+                                format!("Room {code}")
+                            }
+                        }}
                     </button>
                 </div>
 
@@ -177,7 +185,7 @@ pub fn LearnPathTab() -> impl IntoView {
                     </div>
                     <div class="duo-speech-bubble">
                         <div style="font-size:10.5px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:var(--duo-green-dark);margin-bottom:4px">
-                            "BULLCUB SAYS (NO CAP)"
+                            "BULLCUB COACH"
                         </div>
                         {move || {
                             let steps = steps_sig.get();
@@ -185,9 +193,9 @@ pub fn LearnPathTab() -> impl IntoView {
                             let done_cnt = steps.iter().filter(|s| s.done).count();
                             let active = steps.iter().find(|s| !s.done);
                             match active {
-                                None => format!("No cap {nick}, you actually cleared Season 1. Don't get cocky tho — run the 10-Month Boss Fight back or defend your spot on Squad League."),
-                                Some(cur) if done_cnt == 0 => format!("Yo {nick}. You're starting with 10,000 fake Market Coins. Don't go all-in on one hype stock like an NPC — tap \"{}\" below and lock in.", cur.title),
-                                Some(cur) => format!("Lowkey W start, {nick} ({done_cnt}/5 cleared). Next play: \"{}\" for +{} ★. Let's see if you're actually built different.", cur.title, cur.stars),
+                                None => format!("Awesome work, {nick} — you cleared all 5 Season 1 steps! Replay the 10-Month Boss Fight or defend your spot on Squad League."),
+                                Some(cur) if done_cnt == 0 => format!("Welcome {nick}! You start with 10,000 pretend Market Coins. Spread your picks instead of betting everything on one brand — tap \"{}\" below to begin.", cur.title),
+                                Some(cur) => format!("Strong start, {nick} ({done_cnt}/5 cleared). Next up: \"{}\" for +{} ★.", cur.title, cur.stars),
                             }
                         }}
                     </div>
@@ -200,14 +208,14 @@ pub fn LearnPathTab() -> impl IntoView {
                             "🏆 Level Road"
                         </span>
                         <span class="mono" style="font-size:12.5px;font-weight:700;color:#0f172a">
-                            {move || format!("{} / 1,000 XP", ctx.progress().xp)}
+                            {move || format!("{} / 1,500 XP", ctx.progress().xp)}
                         </span>
                     </div>
                     <div class="duo-progress-track">
                         <div
                             class="duo-progress-fill gold"
                             style=move || {
-                                let pct = ((ctx.progress().xp as f64 / 1000.0) * 100.0).round().clamp(8.0, 100.0);
+                                let pct = ((ctx.progress().xp as f64 / 1500.0) * 100.0).round().clamp(6.0, 100.0);
                                 format!("width:{pct}%")
                             }
                         />
@@ -266,7 +274,7 @@ pub fn LearnPathTab() -> impl IntoView {
                                 let step_id = step.id;
                                 view! {
                                     <div class=row_cls>
-                                        {is_current.then(|| view! { <div class="duo-start-pill">"LOCK IN"</div> })}
+                                        {is_current.then(|| view! { <div class="duo-start-pill">"NEXT STEP"</div> })}
                                         <button
                                             id=format!("path-node-{}", step.id)
                                             type="button"
@@ -279,7 +287,7 @@ pub fn LearnPathTab() -> impl IntoView {
                                             <div class="duo-node-title">{step.title}</div>
                                             <div class="duo-node-sub">
                                                 {if step.done {
-                                                    "W cleared · Tap to run it back".to_string()
+                                                    "Cleared · Tap to replay".to_string()
                                                 } else {
                                                     format!("{} · +{} ★", step.sub, step.stars)
                                                 }}
@@ -292,10 +300,11 @@ pub fn LearnPathTab() -> impl IntoView {
                     </div>
                 </div>
 
-                // 60-Second Patch Notes Predictor Card
+                // 60-Second Market News Predictor Card
                 <div id="headline-predictor-card" class="predictor-card" style="margin-top:14px">
                     {move || {
-                        let ch = &challenges_for_view[headline_idx.get() % challenges_for_view.len()];
+                        let total_cards = challenges_for_view.len();
+                        let ch = &challenges_for_view[headline_idx.get() % total_cards];
                         let already_done = ctx.game_meta.get().completed_headlines.iter().any(|id| id == ch.id);
                         let p = picked.get();
                         let ch_id = ch.id;
@@ -319,16 +328,16 @@ pub fn LearnPathTab() -> impl IntoView {
                             });
                             if correct {
                                 ctx.pop_confetti();
-                                ctx.show_toast(format!("W call! +{ch_stars} ★ + 1 Star Chest!"));
+                                ctx.show_toast(format!("Great call! +{ch_stars} ★ + 1 Star Chest!"));
                             } else {
-                                ctx.show_toast("L take — skill issue. +10 ★ for not rage-quitting.");
+                                ctx.show_toast("Tough call — good practice! +10 ★ for trying.");
                             }
                         };
 
                         let opts = [
-                            (HeadlineAnswer::Up, "Buffed (Up)", "🚀"),
-                            (HeadlineAnswer::Bouncy, "Zero Chill", "🎢"),
-                            (HeadlineAnswer::Down, "Nerfed (Dip)", "📉"),
+                            (HeadlineAnswer::Up, "Likely Up", "🚀"),
+                            (HeadlineAnswer::Bouncy, "Bouncy / Mixed", "🎢"),
+                            (HeadlineAnswer::Down, "Likely Down", "📉"),
                         ];
 
                         view! {
@@ -338,21 +347,21 @@ pub fn LearnPathTab() -> impl IntoView {
                                         <span style="font-size:20px">"⚡"</span>
                                         <div>
                                             <div style="font-family:var(--font-display);font-size:16px;font-weight:700;letter-spacing:-0.02em">
-                                                "Patch Notes: Buffed or Nerfed?"
+                                                "Headline Predictor: Up, Down, or Bouncy?"
                                             </div>
                                             <div style="font-size:12px;font-weight:500;color:var(--text-secondary)">
-                                                "Call how this headline hits the stock — nail it for Cub Stars + a Star Chest!"
+                                                "Predict how this news moves the stock — nail it for Cub Stars + a Star Chest!"
                                             </div>
                                         </div>
                                     </div>
                                     <span class="meta-tag" style="background:var(--duo-gold-soft);color:#b45309;border:1px solid #fde68a">
-                                        {format!("+{} ★{}", ch.reward_stars, if already_done { " · W Done" } else { "" })}
+                                        {format!("+{} ★{}", ch.reward_stars, if already_done { " · Done" } else { "" })}
                                     </span>
                                 </div>
 
                                 <div style="padding:15px 16px;border-radius:13px;background:#f8fafc;border:1px solid var(--border-subtle);margin-top:12px">
                                     <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#0284c7;letter-spacing:0.06em">
-                                        {format!("PATCH DROP · {} ({})", ch.brand, ch.symbol)}
+                                        {format!("MARKET NEWS · {} ({})", ch.brand, ch.symbol)}
                                     </div>
                                     <div style="font-family:var(--font-display);font-size:16.5px;font-weight:700;margin-top:5px;line-height:1.35;color:#0f172a;letter-spacing:-0.015em">
                                         "“" {ch.headline} "”"
@@ -391,9 +400,9 @@ pub fn LearnPathTab() -> impl IntoView {
                                             <div style="flex:1">
                                                 <strong>
                                                     {if is_ok {
-                                                        "W call!! Aura +100 — you actually read the patch notes: "
+                                                        "Spot on! You read the headline carefully: "
                                                     } else {
-                                                        "L take — the market just hit you with a skill issue. Here’s why: "
+                                                        "Close — here’s how investors usually read this news: "
                                                     }}
                                                 </strong>
                                                 {ch_exp}
@@ -404,17 +413,17 @@ pub fn LearnPathTab() -> impl IntoView {
 
                                 <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px">
                                     <span style="font-size:12px;font-weight:600;color:var(--text-muted)">
-                                        {format!("Card {} of {}", (headline_idx.get() % challenges_for_view.len()) + 1, challenges_for_view.len())}
+                                        {format!("Card {} of {}", (headline_idx.get() % total_cards) + 1, total_cards)}
                                     </span>
                                     <button
                                         type="button"
                                         class="duo-btn-blue"
                                         on:click=move |_| {
                                             picked.set(None);
-                                            headline_idx.update(|i| *i = (*i + 1) % 6);
+                                            headline_idx.update(|i| *i = (*i + 1) % total_cards);
                                         }
                                     >
-                                        "Next Patch Note"
+                                        "Next Headline"
                                     </button>
                                 </div>
                             </div>
@@ -432,7 +441,7 @@ pub fn LearnPathTab() -> impl IntoView {
                             <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--duo-green-dark);letter-spacing:0.05em">
                                 {move || {
                                     let p = ctx.progress();
-                                    format!("PWR {} · {}", p.level, p.title)
+                                    format!("LVL {} · {}", p.level, p.title)
                                 }}
                             </div>
                             <div style="font-family:var(--font-display);font-size:18px;font-weight:800;letter-spacing:-0.02em">
@@ -448,8 +457,7 @@ pub fn LearnPathTab() -> impl IntoView {
                         <div
                             class="duo-progress-fill"
                             style=move || {
-                                let xp = ctx.progress().xp;
-                                let pct = (((xp % 250) as f64 / 250.0) * 100.0).round().clamp(12.0, 100.0);
+                                let pct = ctx.progress().level_progress_pct.max(8);
                                 format!("width:{pct}%")
                             }
                         />
@@ -457,7 +465,11 @@ pub fn LearnPathTab() -> impl IntoView {
                     <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);margin-top:5px">
                         {move || {
                             let p = ctx.progress();
-                            format!("{} Trophies · Next Power Level at {}", p.xp, p.level * 250)
+                            if p.level >= 6 {
+                                format!("{} XP · Max Level Reached!", p.xp)
+                            } else {
+                                format!("{} XP · Next Level at {} XP", p.xp, p.next_level_xp)
+                            }
                         }}
                     </div>
 
@@ -485,7 +497,7 @@ pub fn LearnPathTab() -> impl IntoView {
                     <div class="stack" style="gap:14px">
                         <div>
                             <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700;margin-bottom:5px">
-                                <span>"✍️ Drop 1 Hot Take (“Why?”)"</span>
+                                <span>"✍️ Write 1 Trade Reason (“Why?”)"</span>
                                 <span class="mono">
                                     {move || {
                                         let n = ctx.sim_state.get().orders.iter().filter(|o| o.thesis_note.trim().len() >= 5).count().min(1);
@@ -506,7 +518,7 @@ pub fn LearnPathTab() -> impl IntoView {
 
                         <div>
                             <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700;margin-bottom:5px">
-                                <span>"⚡ Call 2 Patch Notes"</span>
+                                <span>"⚡ Call 2 Market Headlines"</span>
                                 <span class="mono">
                                     {move || format!("{} / 2", ctx.game_meta.get().completed_headlines.len().min(2))}
                                 </span>
@@ -524,7 +536,7 @@ pub fn LearnPathTab() -> impl IntoView {
 
                         <div>
                             <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700;margin-bottom:5px">
-                                <span>"🧊 Keep Aura / Calm 80+"</span>
+                                <span>"🧊 Keep Calm Score 80+"</span>
                                 <span class="mono">{move || format!("{} / 100", ctx.metrics().calm_score)}</span>
                             </div>
                             <div class="duo-progress-track">
@@ -539,7 +551,7 @@ pub fn LearnPathTab() -> impl IntoView {
 
                 <div class="duo-card panel-pad" style="background:#f3fde8">
                     <div style="display:flex;align-items:center;gap:8px;font-family:var(--font-display);font-weight:800;color:var(--duo-green-dark)">
-                        "⚡ ZERO REAL CASH. ALL BRAGGING RIGHTS."
+                        "⚡ ZERO REAL CASH. ALL LEARNING."
                     </div>
                     <p style="margin:6px 0 0;font-size:12.5px;font-weight:600;color:var(--text-secondary);line-height:1.45">
                         "No pay-to-win, no credit cards, no emails. Earn " <strong>"Star Chests"</strong> " & "

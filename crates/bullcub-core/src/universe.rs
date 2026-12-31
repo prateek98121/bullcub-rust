@@ -720,7 +720,7 @@ pub fn get_or_create_asset_def(raw_symbol: &str) -> AssetDef {
         kid_tagline: "Custom US Stock Lookup".into(),
         asset_type: AssetType::Stock,
         sector: "US Equities".into(),
-        exchange: if h % 2 == 0 { "NASDAQ" } else { "NYSE" }.into(),
+        exchange: if h.is_multiple_of(2) { "NASDAQ" } else { "NYSE" }.into(),
         base_price,
         volatility,
         drift: 0.09,
@@ -819,8 +819,8 @@ pub fn get_stat_card(asset: &AssetDef, change_pct: f64) -> StatCard {
     if asset.asset_type == AssetType::Etf {
         return StatCard {
             tier: "BASKET",
-            tier_color: "#FFD000",
-            tier_text: "#1C1200",
+            tier_color: "#FEF3C7",
+            tier_text: "#92400E",
             role: "STEADY",
             hype,
             shield: shield.max(76),
@@ -831,8 +831,8 @@ pub fn get_stat_card(asset: &AssetDef, change_pct: f64) -> StatCard {
     match asset.symbol.as_str() {
         "NVDA" | "AAPL" | "MSFT" | "GOOGL" | "AMZN" | "META" => StatCard {
             tier: "BIG TECH",
-            tier_color: "#FF2A85",
-            tier_text: "#FFFFFF",
+            tier_color: "#FFE4E6",
+            tier_text: "#BE123C",
             role: "GROWTH",
             hype,
             shield,
@@ -841,8 +841,8 @@ pub fn get_stat_card(asset: &AssetDef, change_pct: f64) -> StatCard {
         "RBLX" | "TSLA" | "NFLX" | "SONY" | "DIS" | "SPOT" | "AMD" | "EA" | "TTWO" => {
             StatCard {
                 tier: "WILD CARD",
-                tier_color: "#B967FF",
-                tier_text: "#FFFFFF",
+                tier_color: "#F3E8FF",
+                tier_text: "#6D28D9",
                 role: "SWINGY",
                 hype,
                 shield,
@@ -852,8 +852,8 @@ pub fn get_stat_card(asset: &AssetDef, change_pct: f64) -> StatCard {
         "NKE" | "MCD" | "CMG" | "KO" | "COST" | "WMT" | "SBUX" | "V" | "JPM" | "BRK.B" => {
             StatCard {
                 tier: "EVERYDAY",
-                tier_color: "#00E5FF",
-                tier_text: "#04131C",
+                tier_color: "#E0F2FE",
+                tier_text: "#0369A1",
                 role: "STEADY",
                 hype,
                 shield,
@@ -862,8 +862,8 @@ pub fn get_stat_card(asset: &AssetDef, change_pct: f64) -> StatCard {
         }
         _ => StatCard {
             tier: "EXPLORER",
-            tier_color: "#78F000",
-            tier_text: "#091202",
+            tier_color: "#DCFCE7",
+            tier_text: "#15803D",
             role: "GROWTH",
             hype,
             shield,

@@ -4,7 +4,8 @@ use crate::models::{
 };
 use crate::universe::{get_or_create_asset_def, hash_ticker};
 use chrono::{TimeZone, Utc};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Mutex, OnceLock};
 
 // ---------------------------------------------------------------------------
 // Market clock
@@ -32,6 +33,18 @@ pub const MIN_ORDER_CENTS: i64 = 1_000;
 const MAX_SETTLE_TICKS: i64 = 20 * TICKS_PER_SIM_DAY;
 /// Filled and canceled orders kept in history.
 const MAX_ORDER_HISTORY: usize = 200;
+/// Checkpoint spacing (in simulated days) so `day_open` stays O(1) over years of uptime.
+const DAY_CHECKPOINT_STRIDE: i64 = 64;
+/// Bound total cached (seed, asset) series so test sweeps or custom lookups don't grow unbounded.
+const MAX_CACHED_SERIES: usize = 256;
+
+type CheckpointKey = (u64, u32, u64, u64);
+type CheckpointMap = HashMap<CheckpointKey, BTreeMap<i64, f64>>;
+
+fn day_checkpoints() -> &'static Mutex<CheckpointMap> {
+    static CACHE: OnceLock<Mutex<CheckpointMap>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 /// One simulated market. `seed` must stay secret on the server. At
 /// `epoch_ms` (the server's first start) every price equals its `base_price`.
@@ -91,18 +104,79 @@ impl PathParams {
         }
     }
 
+    fn cache_key(&self) -> CheckpointKey {
+        (
+            self.seed,
+            self.sym_hash,
+            self.day_mean.to_bits(),
+            self.day_sd.to_bits(),
+        )
+    }
+
     /// Log return of simulated day `day`.
     fn day_return(&self, day: i64) -> f64 {
         self.day_mean + self.day_sd * normal(self.seed, self.sym_hash, day, 0)
     }
 
-    /// Log price (relative to base) at the open of `day`.
+    /// Log price (relative to base) at the open of `day`, accelerated with
+    /// periodic checkpoints every `DAY_CHECKPOINT_STRIDE` days.
     fn day_open(&self, day: i64) -> f64 {
-        if day >= 0 {
-            (0..day).map(|d| self.day_return(d)).sum()
-        } else {
-            -(day..0).map(|d| self.day_return(d)).sum::<f64>()
+        if day == 0 {
+            return 0.0;
         }
+        let key = self.cache_key();
+        let (mut cur_day, mut acc) = {
+            let guard = day_checkpoints().lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(series) = guard.get(&key) {
+                if day > 0 {
+                    series
+                        .range(0..=day)
+                        .next_back()
+                        .map(|(&d, &v)| (d, v))
+                        .unwrap_or((0, 0.0))
+                } else {
+                    series
+                        .range(day..=0)
+                        .next()
+                        .map(|(&d, &v)| (d, v))
+                        .unwrap_or((0, 0.0))
+                }
+            } else {
+                (0, 0.0)
+            }
+        };
+
+        let mut new_checkpoints = Vec::new();
+        if day > cur_day {
+            while cur_day < day {
+                acc += self.day_return(cur_day);
+                cur_day += 1;
+                if cur_day % DAY_CHECKPOINT_STRIDE == 0 {
+                    new_checkpoints.push((cur_day, acc));
+                }
+            }
+        } else if day < cur_day {
+            while cur_day > day {
+                cur_day -= 1;
+                acc -= self.day_return(cur_day);
+                if cur_day % DAY_CHECKPOINT_STRIDE == 0 {
+                    new_checkpoints.push((cur_day, acc));
+                }
+            }
+        }
+
+        if !new_checkpoints.is_empty() {
+            let mut guard = day_checkpoints().lock().unwrap_or_else(|e| e.into_inner());
+            if guard.len() >= MAX_CACHED_SERIES && !guard.contains_key(&key) {
+                guard.clear();
+            }
+            let series = guard.entry(key).or_default();
+            for (d, v) in new_checkpoints {
+                series.insert(d, v);
+            }
+        }
+
+        acc
     }
 
     /// Log prices at ticks 0..=48 of `day`, given its open. A Brownian bridge
@@ -418,8 +492,9 @@ pub fn place_order(
         }
     };
 
+    next.next_order_seq = next.next_order_seq.max(next.orders.len() as u64) + 1;
     let ord = Order {
-        id: format!("ord-{symbol}-{}-{}", quote.tick, next.orders.len()),
+        id: format!("ord-{symbol}-{}-{}", quote.tick, next.next_order_seq),
         symbol,
         side: input.side,
         order_type: input.order_type,
@@ -893,5 +968,63 @@ mod tests {
     fn xp_tiers() {
         assert_eq!(compute_game_progress(0, 0, 0, 0, 0).level, 1);
         assert_eq!(compute_game_progress(0, 0, 11, 0, 0).level, 6);
+    }
+
+    #[test]
+    fn day_open_checkpoints_match_direct_sum() {
+        let asset = get_or_create_asset_def("AAPL");
+        let p = PathParams::new(987_654_321, &asset);
+        for day in [-190_i64, -64, -15, 0, 17, 64, 128, 305, 1000] {
+            let expected: f64 = if day >= 0 {
+                (0..day).map(|d| p.day_return(d)).sum()
+            } else {
+                -(day..0).map(|d| p.day_return(d)).sum::<f64>()
+            };
+            let got = p.day_open(day);
+            assert!(
+                (got - expected).abs() < 1e-11,
+                "day {day}: got {got} vs expected {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn order_ids_stay_unique_after_history_trimming() {
+        let q = quote_now(&SEED, "SPY", T0);
+        let mut s = SimState {
+            cash_cents: 100_000_000,
+            ..Default::default()
+        };
+        let mut ids = std::collections::HashSet::new();
+        for _ in 0..205 {
+            let (next, o) = buy(&s, "SPY", 10.0, &q).unwrap();
+            assert!(ids.insert(o.id.clone()), "duplicate order id {}", o.id);
+            s = next;
+        }
+        // Two open limit orders in the same tick after trimming must have distinct IDs.
+        let (s, o1) = place_order(
+            &s,
+            order(OrderSide::Buy, OrderType::Limit, 100.0, Some(q.price * 0.5)),
+            &q,
+            "now",
+        )
+        .unwrap();
+        let (s, o2) = place_order(
+            &s,
+            order(OrderSide::Buy, OrderType::Limit, 100.0, Some(q.price * 0.5)),
+            &q,
+            "now",
+        )
+        .unwrap();
+        assert_ne!(o1.id, o2.id);
+        let after_cancel = cancel_order(&s, &o1.id);
+        assert_eq!(
+            after_cancel
+                .orders
+                .iter()
+                .filter(|o| o.status == OrderStatus::Open)
+                .count(),
+            1
+        );
     }
 }

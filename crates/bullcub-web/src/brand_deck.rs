@@ -310,139 +310,215 @@ pub fn BrandDeckTab() -> impl IntoView {
                                     </div>
                                 </section>
 
-                                // Right Column: Order Ticket (Buy / Sell + Mandatory "Why?" Hot Take)
-                                <aside class="panel panel-pad" style="align-self:start">
-                                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-                                        <h2 class="panel-title">{format!("Draft {}", asset.symbol)}</h2>
-                                        <span class="mono" style="font-size:12px;font-weight:700;color:var(--duo-green-dark)">
-                                            {move || format!("Cash: {}", format_mc(ctx.metrics().cash, 0))}
-                                        </span>
-                                    </div>
-
-                                    <div class="segmented" style="width:100%;display:grid;grid-template-columns:1fr 1fr;margin-bottom:12px">
+                                // Right Column: Sticky Order Ticket (Buy / Sell + Live Preview + "Why?")
+                                <aside class="panel order-ticket">
+                                    <div class="side-tabs">
                                         <button
                                             type="button"
-                                            class=move || if order_side.get() == OrderSide::Buy { "seg-btn active" } else { "seg-btn" }
+                                            class=move || if order_side.get() == OrderSide::Buy { "side-tab buy active" } else { "side-tab buy" }
                                             on:click=move |_| order_side.set(OrderSide::Buy)
                                         >
                                             "Buy (Draft)"
                                         </button>
                                         <button
                                             type="button"
-                                            class=move || if order_side.get() == OrderSide::Sell { "seg-btn active" } else { "seg-btn" }
+                                            class=move || if order_side.get() == OrderSide::Sell { "side-tab sell active" } else { "side-tab sell" }
                                             on:click=move |_| order_side.set(OrderSide::Sell)
                                         >
                                             "Sell (Cash Out)"
                                         </button>
                                     </div>
 
-                                    <div style="display:flex;gap:6px;margin-bottom:12px">
-                                        <button
-                                            type="button"
-                                            class=move || if order_type.get() == OrderType::Market { "pill-btn active" } else { "pill-btn" }
-                                            on:click=move |_| order_type.set(OrderType::Market)
-                                        >
-                                            "Instant Fill"
-                                        </button>
-                                        <button
-                                            type="button"
-                                            class=move || if order_type.get() == OrderType::Limit { "pill-btn active" } else { "pill-btn" }
-                                            on:click=move |_| {
-                                                order_type.set(OrderType::Limit);
-                                                if limit_input.get_untracked().is_empty() {
-                                                    if let Some(q) = ctx.quotes.get_untracked().get(&ctx.selected_symbol.get_untracked()) {
-                                                        limit_input.set(format!("{:.2}", q.price));
+                                    <div class="ticket-body">
+                                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                                            <h2 class="panel-title">{format!("Draft {}", asset.symbol)}</h2>
+                                            <span class="mono" style="font-size:12px;font-weight:700;color:var(--duo-green-dark)">
+                                                {move || format!("Cash: {}", format_mc(ctx.metrics().cash, 0))}
+                                            </span>
+                                        </div>
+
+                                        <div style="display:flex;gap:6px">
+                                            <button
+                                                type="button"
+                                                class=move || if order_type.get() == OrderType::Market { "pill-btn active" } else { "pill-btn" }
+                                                style="flex:1"
+                                                on:click=move |_| order_type.set(OrderType::Market)
+                                            >
+                                                "Instant Fill"
+                                            </button>
+                                            <button
+                                                type="button"
+                                                class=move || if order_type.get() == OrderType::Limit { "pill-btn active" } else { "pill-btn" }
+                                                style="flex:1"
+                                                on:click=move |_| {
+                                                    order_type.set(OrderType::Limit);
+                                                    if limit_input.get_untracked().is_empty() {
+                                                        if let Some(q) = ctx.quotes.get_untracked().get(&ctx.selected_symbol.get_untracked()) {
+                                                            limit_input.set(format!("{:.2}", q.price));
+                                                        }
                                                     }
                                                 }
-                                            }
-                                        >
-                                            "Target Price Sniper"
-                                        </button>
-                                    </div>
-
-                                    <label style="display:block;font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:4px">
-                                        "Amount in Virtual Market Coins (MC)"
-                                    </label>
-                                    <input
-                                        id="order-mc-input"
-                                        type="number"
-                                        class="field-input mono"
-                                        prop:value=move || mc_input.get()
-                                        on:input=move |ev| mc_input.set(event_target_value(&ev))
-                                    />
-
-                                    <div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 12px">
-                                        {["250", "500", "1000", "2000"].into_iter().map(|preset| view! {
-                                            <button
-                                                type="button"
-                                                class="pill-btn mono"
-                                                on:click=move |_| mc_input.set(preset.to_string())
                                             >
-                                                {preset} " MC"
+                                                "Target Sniper"
                                             </button>
-                                        }).collect_view()}
-                                    </div>
+                                        </div>
 
-                                    <Show when=move || order_type.get() == OrderType::Limit>
-                                        <div style="margin-bottom:12px">
-                                            <label style="display:block;font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:4px">
-                                                "Target Limit Price (MC)"
+                                        <div class="field-group">
+                                            <label class="field-label" for="order-mc-input">
+                                                "Amount in Virtual Market Coins (MC)"
                                             </label>
                                             <input
+                                                id="order-mc-input"
                                                 type="number"
-                                                step="0.01"
                                                 class="field-input mono"
-                                                prop:value=move || limit_input.get()
-                                                on:input=move |ev| limit_input.set(event_target_value(&ev))
+                                                prop:value=move || mc_input.get()
+                                                on:input=move |ev| mc_input.set(event_target_value(&ev))
                                             />
+                                            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:2px">
+                                                {["250", "500", "1000", "2000"].into_iter().map(|preset| view! {
+                                                    <button
+                                                        type="button"
+                                                        class="pill-btn mono"
+                                                        on:click=move |_| mc_input.set(preset.to_string())
+                                                    >
+                                                        {preset} " MC"
+                                                    </button>
+                                                }).collect_view()}
+                                                {move || {
+                                                    let is_sell = order_side.get() == OrderSide::Sell;
+                                                    let s = ctx.selected_symbol.get();
+                                                    let held_val = ctx.sim_state.get().positions.get(&s).map(|p| {
+                                                        let px = ctx.quotes.get().get(&s).map(|q| q.bid).unwrap_or(p.avg_cost);
+                                                        (p.quantity * px).ceil()
+                                                    });
+                                                    (is_sell && held_val.is_some()).then(|| {
+                                                        let all_val = held_val.unwrap_or(0.0);
+                                                        view! {
+                                                            <button
+                                                                type="button"
+                                                                class="pill-btn mono"
+                                                                on:click=move |_| mc_input.set(format!("{all_val:.0}"))
+                                                            >
+                                                                "Sell All"
+                                                            </button>
+                                                        }
+                                                    })
+                                                }}
+                                            </div>
                                         </div>
-                                    </Show>
 
-                                    <label style="display:block;font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:6px">
-                                        "Why This Pick? (+30 ★ Bonus for Hot Take!)"
-                                    </label>
-                                    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
-                                        {REASON_TAGS.iter().map(|&tag| view! {
-                                            <button
-                                                type="button"
-                                                class=move || if thesis_tag.get() == tag { "pill-btn active" } else { "pill-btn" }
-                                                on:click=move |_| thesis_tag.set(tag.to_string())
-                                            >
-                                                {tag}
-                                            </button>
-                                        }).collect_view()}
-                                    </div>
+                                        <Show when=move || order_type.get() == OrderType::Limit>
+                                            <div class="field-group">
+                                                <label class="field-label" for="order-limit-input">
+                                                    "Target Limit Price (MC)"
+                                                </label>
+                                                <input
+                                                    id="order-limit-input"
+                                                    type="number"
+                                                    step="0.01"
+                                                    class="field-input mono"
+                                                    prop:value=move || limit_input.get()
+                                                    on:input=move |ev| limit_input.set(event_target_value(&ev))
+                                                />
+                                            </div>
+                                        </Show>
 
-                                    <input
-                                        id="order-thesis-note"
-                                        type="text"
-                                        class="field-input"
-                                        placeholder="e.g., Grabbing SPY so 500 companies protect my bag..."
-                                        prop:value=move || thesis_note.get()
-                                        on:input=move |ev| thesis_note.set(event_target_value(&ev))
-                                    />
-
-                                    {move || order_err.get().map(|err| view! {
-                                        <div class="alert-box warn" style="margin-top:10px">{err}</div>
-                                    })}
-
-                                    <button
-                                        id="place-order-submit-btn"
-                                        type="button"
-                                        class="duo-btn-green"
-                                        style="width:100%;margin-top:14px"
-                                        disabled=move || submitting.get()
-                                        on:click=submit_order
-                                    >
+                                        // Live Order Preview
                                         {move || {
                                             let s = ctx.selected_symbol.get();
-                                            if order_side.get() == OrderSide::Buy {
-                                                format!("⚡ Lock In {s} Order")
+                                            let side = order_side.get();
+                                            let otype = order_type.get();
+                                            let amt = mc_input.get().trim().parse::<f64>().unwrap_or(0.0).max(0.0);
+                                            let q = ctx.quotes.get().get(&s).cloned();
+                                            let market_px = q.as_ref().map(|x| if side == OrderSide::Buy { x.ask } else { x.bid }).unwrap_or(0.0);
+                                            let exec_px = if otype == OrderType::Limit {
+                                                limit_input.get().trim().parse::<f64>().ok().filter(|p| *p > 0.0).unwrap_or(market_px)
                                             } else {
-                                                format!("💸 Cash Out {s}")
+                                                market_px
+                                            };
+                                            let est_slices = if exec_px > 0.0 { amt / exec_px } else { 0.0 };
+                                            let cash = ctx.metrics().cash;
+                                            let held_qty = ctx.sim_state.get().positions.get(&s).map(|p| p.quantity).unwrap_or(0.0);
+                                            let price_label = match (otype, side) {
+                                                (OrderType::Limit, _) => "Target Price",
+                                                (OrderType::Market, OrderSide::Buy) => "Est. Fill (Ask)",
+                                                (OrderType::Market, OrderSide::Sell) => "Est. Fill (Bid)",
+                                            };
+                                            view! {
+                                                <div class="order-summary">
+                                                    <div class="summary-line">
+                                                        <span>{price_label}</span>
+                                                        <span class="mono" style="font-weight:700;color:var(--text-primary)">
+                                                            {if exec_px > 0.0 { format_mc(exec_px, 2) } else { "—".to_string() }}
+                                                        </span>
+                                                    </div>
+                                                    <div class="summary-line">
+                                                        <span>"Est. Slices"</span>
+                                                        <span class="mono" style="font-weight:700;color:var(--text-primary)">
+                                                            {format!("{est_slices:.3} shares")}
+                                                        </span>
+                                                    </div>
+                                                    <div class="summary-line total">
+                                                        <span>{if side == OrderSide::Buy { "Cash After Order" } else { "Slices Owned" }}</span>
+                                                        <span class="mono">
+                                                            {if side == OrderSide::Buy {
+                                                                format_mc((cash - amt).max(0.0), 2)
+                                                            } else {
+                                                                format!("{held_qty:.3} shares")
+                                                            }}
+                                                        </span>
+                                                    </div>
+                                                </div>
                                             }
                                         }}
-                                    </button>
+
+                                        <div class="field-group">
+                                            <label class="field-label" for="order-thesis-note">
+                                                "Why This Pick? (+30 ★ Bonus)"
+                                            </label>
+                                            <div style="display:flex;gap:6px;flex-wrap:wrap">
+                                                {REASON_TAGS.iter().map(|&tag| view! {
+                                                    <button
+                                                        type="button"
+                                                        class=move || if thesis_tag.get() == tag { "pill-btn active" } else { "pill-btn" }
+                                                        on:click=move |_| thesis_tag.set(tag.to_string())
+                                                    >
+                                                        {tag}
+                                                    </button>
+                                                }).collect_view()}
+                                            </div>
+                                            <input
+                                                id="order-thesis-note"
+                                                type="text"
+                                                class="field-input"
+                                                placeholder="e.g., Grabbing SPY so 500 companies protect my bag..."
+                                                prop:value=move || thesis_note.get()
+                                                on:input=move |ev| thesis_note.set(event_target_value(&ev))
+                                            />
+                                        </div>
+
+                                        {move || order_err.get().map(|err| view! {
+                                            <div class="alert-box warn">{err}</div>
+                                        })}
+
+                                        <button
+                                            id="place-order-submit-btn"
+                                            type="button"
+                                            class=move || if order_side.get() == OrderSide::Buy { "duo-btn-green" } else { "duo-btn-pink" }
+                                            style="width:100%"
+                                            disabled=move || submitting.get()
+                                            on:click=submit_order
+                                        >
+                                            {move || {
+                                                let s = ctx.selected_symbol.get();
+                                                if order_side.get() == OrderSide::Buy {
+                                                    format!("⚡ Confirm {s} Buy")
+                                                } else {
+                                                    format!("💸 Confirm {s} Sell")
+                                                }
+                                            }}
+                                        </button>
+                                    </div>
                                 </aside>
                             </div>
                         </div>
@@ -453,15 +529,15 @@ pub fn BrandDeckTab() -> impl IntoView {
                 <div>
                     <div class="duo-unit-banner blue">
                         <div>
-                            <div class="duo-unit-kicker">"BRAND DECK · BRAWLER RARITY ROSTER"</div>
-                            <h1 class="duo-unit-title">"Draft Your Squad. No NPC Picks."</h1>
+                            <div class="duo-unit-kicker">"BRAND DECK · STOCKS & INDEX BASKETS"</div>
+                            <h1 class="duo-unit-title">"Build Your Balanced Squad."</h1>
                         </div>
                         <button
                             type="button"
                             class="duo-guide-btn"
                             on:click=move |_| ctx.open_brand("SPY")
                         >
-                            "🛡️ Grab Legendary Tank (SPY)"
+                            "🛡️ Grab 500-Company Basket (SPY)"
                         </button>
                     </div>
 
@@ -580,8 +656,6 @@ pub fn BrandDeckTab() -> impl IntoView {
                                         class=if owned { "duo-brand-card owned" } else { "duo-brand-card" }
                                         on:click=move |_| ctx.open_brand(&sym_click)
                                     >
-                                        {owned.then(|| view! { <span class="duo-owned-ribbon">"IN SQUAD"</span> })}
-
                                         <div class="duo-brand-banner" style=format!("background:{}", visual.gradient)>
                                             <span class="duo-brand-icon">{visual.emoji}</span>
                                             <span class=format!("duo-vibe-chip {vibe_tone}")>
@@ -591,12 +665,15 @@ pub fn BrandDeckTab() -> impl IntoView {
 
                                         <div class="duo-brand-body">
                                             <div class="stat-card-rarity-row">
-                                                <span
-                                                    class="stat-card-rarity-pill"
-                                                    style=format!("background:{};color:{}", card.tier_color, card.tier_text)
-                                                >
-                                                    {card.tier}
-                                                </span>
+                                                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                                                    <span
+                                                        class="stat-card-rarity-pill"
+                                                        style=format!("background:{};color:{}", card.tier_color, card.tier_text)
+                                                    >
+                                                        {card.tier}
+                                                    </span>
+                                                    {owned.then(|| view! { <span class="in-squad-pill">"✓ In Squad"</span> })}
+                                                </div>
                                                 <span class="stat-card-role-label">{card.role}</span>
                                             </div>
 
@@ -613,15 +690,15 @@ pub fn BrandDeckTab() -> impl IntoView {
                                             <div class="stat-card-mini-stats">
                                                 <div class="stat-card-stat-pill">
                                                     <div class="stat-card-stat-head"><span>"Hype"</span><span>{card.hype}</span></div>
-                                                    <div class="stat-card-stat-bar"><span style=format!("width:{}%;background:#FF2A85", card.hype) /></div>
+                                                    <div class="stat-card-stat-bar"><span style=format!("width:{}%;background:#e11d48", card.hype) /></div>
                                                 </div>
                                                 <div class="stat-card-stat-pill">
                                                     <div class="stat-card-stat-head"><span>"Shield"</span><span>{card.shield}</span></div>
-                                                    <div class="stat-card-stat-bar"><span style=format!("width:{}%;background:#00E5FF", card.shield) /></div>
+                                                    <div class="stat-card-stat-bar"><span style=format!("width:{}%;background:#0284c7", card.shield) /></div>
                                                 </div>
                                                 <div class="stat-card-stat-pill">
                                                     <div class="stat-card-stat-head"><span>"Clutch"</span><span>{card.clutch}</span></div>
-                                                    <div class="stat-card-stat-bar"><span style=format!("width:{}%;background:#78F000", card.clutch) /></div>
+                                                    <div class="stat-card-stat-bar"><span style=format!("width:{}%;background:#16a34a", card.clutch) /></div>
                                                 </div>
                                             </div>
 
@@ -636,8 +713,8 @@ pub fn BrandDeckTab() -> impl IntoView {
                                                     <path
                                                         d=spark
                                                         fill="none"
-                                                        stroke=if up { "#22c55e" } else { "#f43f5e" }
-                                                        stroke-width="3"
+                                                        stroke=if up { "#16a34a" } else { "#e11d48" }
+                                                        stroke-width="2.8"
                                                         stroke-linecap="round"
                                                         stroke-linejoin="round"
                                                     />

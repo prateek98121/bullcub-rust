@@ -32,7 +32,7 @@ fn App() -> impl IntoView {
             gloo_timers::future::TimeoutFuture::new(8_000).await;
             n = n.wrapping_add(1);
             ctx.refresh_quotes();
-            if n % 4 == 0 {
+            if n.is_multiple_of(4) {
                 ctx.refresh_portfolio();
                 ctx.refresh_room();
             }
@@ -195,6 +195,34 @@ fn App() -> impl IntoView {
             <Show when=move || ctx.show_teacher_console.get()>
                 <TeacherConsoleModal />
             </Show>
+
+            // Confetti Celebration Burst
+            {move || {
+                let tick = ctx.confetti_tick.get();
+                (tick > 0).then(|| {
+                    let colors = ["#22c55e", "#0ea5e9", "#f59e0b", "#f43f5e", "#7c3aed", "#06b6d4"];
+                    view! {
+                        <div class="duo-confetti-layer" aria-hidden="true" data-tick=tick>
+                            {(0..18usize).map(|i| {
+                                let angle = (i as f64 / 18.0) * std::f64::consts::TAU + (tick as f64 * 0.37);
+                                let dist = 90.0 + ((i * 37 + tick as usize * 13) % 95) as f64;
+                                let tx = (angle.cos() * dist).round() as i32;
+                                let ty = (angle.sin() * dist - 25.0).round() as i32;
+                                let rot = ((i as i32 * 55 + tick as i32 * 40) % 360) - 180;
+                                let col = colors[(i + tick as usize) % colors.len()];
+                                view! {
+                                    <span
+                                        class="duo-confetti-piece"
+                                        style=format!(
+                                            "width:9px;height:13px;background:{col};--tx:{tx}px;--ty:{ty}px;--rot:{rot}deg"
+                                        )
+                                    />
+                                }
+                            }).collect_view()}
+                        </div>
+                    }
+                })
+            }}
 
             // Toast Notification
             {move || ctx.toast.get().map(|msg| view! {

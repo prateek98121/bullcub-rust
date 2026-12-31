@@ -12,6 +12,7 @@ struct RoundRecap {
     player_pct: f64,
     spy_pct: f64,
     headline: &'static str,
+    asset_returns: Vec<(&'static str, f64)>,
 }
 
 fn boss_reward(v: BossVerdict) -> u32 {
@@ -119,11 +120,16 @@ pub fn BossGameTab() -> impl IntoView {
         peak_coins.set(next_peak);
         worst_dip.set(next_worst);
         balance_sum.update(|s| *s += bal);
+        let asset_returns = rets
+            .iter()
+            .map(|(s, r)| (*s, (r * 1000.0).round() / 10.0))
+            .collect();
         last_recap.set(Some(RoundRecap {
             month: round.month,
             player_pct: (weighted_ret * 1000.0).round() / 10.0,
             spy_pct: (spy_ret * 1000.0).round() / 10.0,
             headline: round.headline,
+            asset_returns,
         }));
 
         let next_idx = idx + 1;
@@ -464,6 +470,18 @@ pub fn BossGameTab() -> impl IntoView {
                                                     {format!("SPY Basket: {}{:.1}%", if recap.spy_pct >= 0.0 { "+" } else { "" }, recap.spy_pct)}
                                                 </span>
                                             </div>
+                                            <div style="margin-top:10px">
+                                                <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:6px">
+                                                    "How Each Pick Moved"
+                                                </div>
+                                                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                                                    {recap.asset_returns.into_iter().map(|(sym, pct)| view! {
+                                                        <span class={if pct >= 0.0 { "change-badge gain mono" } else { "change-badge loss mono" }} style="font-size:11px">
+                                                            {format!("{sym} {}{:.1}%", if pct >= 0.0 { "+" } else { "" }, pct)}
+                                                        </span>
+                                                    }).collect_view()}
+                                                </div>
+                                            </div>
                                         </div>
                                     })}
                                 </div>
@@ -487,7 +505,7 @@ pub fn BossGameTab() -> impl IntoView {
                                     <div class="stat-value">
                                         {move || {
                                             let idx = month_idx.get() as u32;
-                                            let b = if idx > 0 { balance_sum.get() / idx } else { 80 };
+                                            let b = balance_sum.get().checked_div(idx).unwrap_or(80);
                                             format!("{b} / 100")
                                         }}
                                     </div>

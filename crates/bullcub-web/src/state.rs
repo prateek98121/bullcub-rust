@@ -81,12 +81,20 @@ impl Default for GameMeta {
             chests_ready: 1,
             equipped_cosmetic: CosmeticId::None,
             unlocked_cosmetics: vec![CosmeticId::None],
-            owned_titles: vec!["Locked In".into()],
-            equipped_title: "Locked In".into(),
+            owned_titles: vec!["Calm Rookie".into()],
+            equipped_title: "Calm Rookie".into(),
             completed_headlines: Vec::new(),
             boss_games_finished: 0,
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlayerProfile {
+    nickname: Option<String>,
+    grade: String,
+    class_code: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -168,6 +176,7 @@ pub struct AppCtx {
     pub teacher_paced: RwSignal<bool>,
     pub unlocked_boss_month: RwSignal<u32>,
     pub boss_headline_paused: RwSignal<bool>,
+    pub resets_locked: RwSignal<bool>,
     pub room_members: RwSignal<Vec<ClassroomMember>>,
     pub room_reflections: RwSignal<Vec<StudentReflection>>,
     pub show_star_chest: RwSignal<bool>,
@@ -196,6 +205,7 @@ impl AppCtx {
             teacher_paced: RwSignal::new(false),
             unlocked_boss_month: RwSignal::new(1),
             boss_headline_paused: RwSignal::new(false),
+            resets_locked: RwSignal::new(false),
             room_members: RwSignal::new(Vec::new()),
             room_reflections: RwSignal::new(Vec::new()),
             show_star_chest: RwSignal::new(false),
@@ -429,6 +439,7 @@ impl AppCtx {
         self.room_reflections.set(Vec::new());
         self.teacher_paced.set(false);
         self.boss_headline_paused.set(false);
+        self.resets_locked.set(false);
         self.unlocked_boss_month.set(1);
     }
 
@@ -437,6 +448,7 @@ impl AppCtx {
         self.teacher_paced.set(data.teacher_paced);
         self.unlocked_boss_month.set(data.unlocked_boss_month);
         self.boss_headline_paused.set(data.boss_headline_paused);
+        self.resets_locked.set(data.resets_locked);
         self.room_members.set(data.members);
         self.room_reflections.set(data.reflections);
     }
@@ -514,6 +526,34 @@ impl AppCtx {
         Ok(())
     }
 
+    /// Restores a student's server-side portfolio & class on a new device using
+    /// their Transfer Code (player token).
+    pub async fn restore_transfer_code(&self, raw_token: String) -> Result<(), String> {
+        let token = raw_token.trim().to_lowercase();
+        if token.len() < 16 {
+            return Err("Enter your full Transfer Code from your other device.".into());
+        }
+        let resp = Request::get("/api/me")
+            .header("Authorization", &format!("Bearer {token}"))
+            .send()
+            .await;
+        let profile = read::<PlayerProfile>(resp)
+            .await
+            .map_err(|_| "That Transfer Code wasn't recognized. Double-check it.".to_string())?;
+        self.identity.update(|i| {
+            i.token = token;
+            i.teacher_key.clear();
+            if let Some(n) = profile.nickname {
+                i.nickname = n;
+            }
+            i.class_code = profile.class_code.unwrap_or_default();
+        });
+        self.game_meta.update(|m| m.grade = profile.grade);
+        self.refresh_portfolio();
+        self.refresh_room();
+        Ok(())
+    }
+
     pub fn post_reflection(&self, symbol: String, side: String, tag: String, note: String) {
         let ctx = *self;
         let code = self.identity.get_untracked().class_code;
@@ -528,7 +568,7 @@ impl AppCtx {
                 Err(_) => false,
             };
             if ok {
-                ctx.show_toast("Your hot take was sent to your teacher to approve.");
+                ctx.show_toast("Your reflection was sent to your teacher to approve.");
             }
         });
     }
@@ -540,6 +580,41 @@ impl AppCtx {
             let url = format!("/api/rooms/{code}/reflections/{id}/{action}");
             match ctx.post::<ClassroomView>(&url, &serde_json::json!({})).await {
                 Ok(v) => ctx.apply_room(v),
+                Err(e) => ctx.show_toast(e.message),
+            }
+        });
+    }
+
+    pub fn remove_member(&self, nickname: String) {
+        let ctx = *self;
+        let code = self.identity.get_untracked().class_code;
+        spawn_local(async move {
+            let url = format!("/api/rooms/{code}/members/{nickname}/remove");
+            match ctx.post::<ClassroomView>(&url, &serde_json::json!({})).await {
+                Ok(v) => {
+                    ctx.apply_room(v);
+                    ctx.show_toast(format!("Removed {nickname} from class {code}."));
+                }
+                Err(e) => ctx.show_toast(e.message),
+            }
+        });
+    }
+
+    pub fn update_resets_locked(&self, locked: bool) {
+        let ctx = *self;
+        let code = self.identity.get_untracked().class_code;
+        let payload = serde_json::json!({ "resetsLocked": locked });
+        spawn_local(async move {
+            match ctx.post::<ClassroomView>(&format!("/api/rooms/{code}/pacing"), &payload).await {
+                Ok(data) => {
+                    let msg = if data.resets_locked {
+                        "Portfolio resets locked for this class."
+                    } else {
+                        "Portfolio resets unlocked for this class."
+                    };
+                    ctx.apply_room(data);
+                    ctx.show_toast(msg);
+                }
                 Err(e) => ctx.show_toast(e.message),
             }
         });

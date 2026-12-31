@@ -20,6 +20,8 @@ pub struct Player {
     pub nickname: Option<String>,
     pub grade: String,
     pub room: Option<String>,
+    #[serde(default)]
+    pub reset_count: u32,
     pub last_active: String,
 }
 
@@ -33,6 +35,8 @@ pub struct Room {
     pub teacher_paced: bool,
     pub unlocked_boss_month: u32,
     pub boss_headline_paused: bool,
+    #[serde(default)]
+    pub resets_locked: bool,
     /// nickname -> player token
     pub members: BTreeMap<String, String>,
     pub reflections: Vec<StudentReflection>,

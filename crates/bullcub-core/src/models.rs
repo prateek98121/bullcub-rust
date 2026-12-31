@@ -158,6 +158,9 @@ pub struct SimState {
     pub positions: BTreeMap<String, Position>,
     pub orders: Vec<Order>,
     pub realized_pnl_cents: i64,
+    /// Monotonic counter so order IDs stay unique even after history trimming.
+    #[serde(default)]
+    pub next_order_seq: u64,
 }
 
 pub const STARTING_CASH_CENTS: i64 = 1_000_000;
@@ -170,6 +173,7 @@ impl Default for SimState {
             positions: BTreeMap::new(),
             orders: Vec::new(),
             realized_pnl_cents: 0,
+            next_order_seq: 0,
         }
     }
 }
@@ -334,6 +338,8 @@ pub struct ClassroomMember {
     pub calm_score: u32,
     pub positions: usize,
     pub filled_trades: usize,
+    #[serde(default)]
+    pub reset_count: u32,
     pub last_active: String,
 }
 
@@ -345,6 +351,8 @@ pub struct ClassroomView {
     pub teacher_paced: bool,
     pub unlocked_boss_month: u32,
     pub boss_headline_paused: bool,
+    #[serde(default)]
+    pub resets_locked: bool,
     pub members: Vec<ClassroomMember>,
     /// Approved reflections for students; all reflections for the teacher.
     pub reflections: Vec<StudentReflection>,

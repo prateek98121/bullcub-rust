@@ -9,9 +9,9 @@ use axum::{
 };
 use bullcub_core::{
     asset_universe, bars_for_range, cancel_order, class_code_from_bytes, compute_portfolio_metrics,
-    place_order, quote_at_tick, Market, sanitize_six_char, settle_open_orders, ChartRange,
-    ClassroomMember, ClassroomView, OhlcvBar, OrderSide, OrderStatus, OrderType, PlaceOrderInput,
-    PortfolioView, Quote, SimState, StudentReflection,
+    get_or_create_asset_def, place_order, quote_at_tick, sanitize_six_char, settle_open_orders,
+    ChartRange, ClassroomMember, ClassroomView, Market, OhlcvBar, OrderSide, OrderStatus,
+    OrderType, PlaceOrderInput, PortfolioView, Quote, SimState, StudentReflection,
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -84,12 +84,19 @@ fn quotes_for<'a>(market: &Market, symbols: impl Iterator<Item = &'a String>, ti
         .collect()
 }
 
-/// Fills any open limit orders that the market has reached.
-fn settle(db: &mut Db, token: &str, tick: i64) {
+/// Fills any open limit orders that the market has reached; returns `true` if any changed.
+fn settle(db: &mut Db, token: &str, tick: i64) -> bool {
     let market = db.market();
-    if let Some(p) = db.players.get_mut(token) {
-        p.sim = settle_open_orders(&p.sim, &market, tick);
+    let Some(p) = db.players.get_mut(token) else {
+        return false;
+    };
+    let before = p.sim.orders.iter().filter(|o| o.status == OrderStatus::Open).count();
+    if before == 0 {
+        return false;
     }
+    p.sim = settle_open_orders(&p.sim, &market, tick);
+    let after = p.sim.orders.iter().filter(|o| o.status == OrderStatus::Open).count();
+    before != after
 }
 
 fn portfolio_view(db: &Db, token: &str, tick: i64) -> PortfolioView {
@@ -147,7 +154,8 @@ struct BarsResponse {
 }
 
 async fn api_bars(State(st): State<AppState>, Query(q): Query<BarsQuery>) -> Json<BarsResponse> {
-    let sym = q.symbol.unwrap_or_else(|| "SPY".into()).to_uppercase();
+    let raw_sym = q.symbol.unwrap_or_else(|| "SPY".into());
+    let sym = get_or_create_asset_def(&raw_sym).symbol;
     let range = ChartRange::from_str_lossy(&q.range.unwrap_or_else(|| "1M".into()));
     let market = st.lock().market();
     Json(BarsResponse {
@@ -170,6 +178,14 @@ struct NewPlayer {
     token: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PlayerProfile {
+    nickname: Option<String>,
+    grade: String,
+    class_code: Option<String>,
+}
+
 async fn api_new_player(State(st): State<AppState>) -> ApiResult<NewPlayer> {
     let mut db = st.lock();
     if db.players.len() >= MAX_PLAYERS {
@@ -183,6 +199,7 @@ async fn api_new_player(State(st): State<AppState>) -> ApiResult<NewPlayer> {
             nickname: None,
             grade: "7th".into(),
             room: None,
+            reset_count: 0,
             last_active: now_iso(),
         },
     );
@@ -190,14 +207,22 @@ async fn api_new_player(State(st): State<AppState>) -> ApiResult<NewPlayer> {
     Ok(Json(NewPlayer { token }))
 }
 
+async fn api_me(State(st): State<AppState>, headers: HeaderMap) -> ApiResult<PlayerProfile> {
+    let db = st.lock();
+    let token = player_token(&headers, &db)?;
+    let p = &db.players[&token];
+    Ok(Json(PlayerProfile {
+        nickname: p.nickname.clone(),
+        grade: p.grade.clone(),
+        class_code: p.room.clone(),
+    }))
+}
+
 async fn api_portfolio(State(st): State<AppState>, headers: HeaderMap) -> ApiResult<PortfolioView> {
     let mut db = st.lock();
     let token = player_token(&headers, &db)?;
     let tick = now_tick(&db.market());
-    let before = db.players[&token].sim.orders.iter().filter(|o| o.status == OrderStatus::Open).count();
-    settle(&mut db, &token, tick);
-    let after = db.players[&token].sim.orders.iter().filter(|o| o.status == OrderStatus::Open).count();
-    if before != after {
+    if settle(&mut db, &token, tick) {
         st.mark_dirty();
     }
     Ok(Json(portfolio_view(&db, &token, tick)))
@@ -272,7 +297,18 @@ async fn api_cancel_order(
 async fn api_reset_portfolio(State(st): State<AppState>, headers: HeaderMap) -> ApiResult<PortfolioView> {
     let mut db = st.lock();
     let token = player_token(&headers, &db)?;
-    db.players.get_mut(&token).expect("checked above").sim = SimState::default();
+    if let Some(code) = db.players[&token].room.as_deref() {
+        if db.rooms.get(code).is_some_and(|r| r.resets_locked) {
+            return Err(err(
+                StatusCode::FORBIDDEN,
+                "Your teacher locked portfolio resets for this class.",
+            ));
+        }
+    }
+    let player = db.players.get_mut(&token).expect("checked above");
+    player.sim = SimState::default();
+    player.reset_count = player.reset_count.saturating_add(1);
+    player.last_active = now_iso();
     st.mark_dirty();
     Ok(Json(portfolio_view(&db, &token, now_tick(&db.market()))))
 }
@@ -318,17 +354,18 @@ async fn api_create_room(
         teacher_paced: false,
         unlocked_boss_month: 1,
         boss_headline_paused: false,
+        resets_locked: false,
         members: BTreeMap::new(),
         reflections: Vec::new(),
     };
     let teacher_key = room.teacher_key.clone();
     db.rooms.insert(code.clone(), room);
     st.mark_dirty();
-    let view = room_view(&mut db, &code, true);
+    let (view, _) = room_view(&mut db, &code, true);
     Ok(Json(CreateRoomResponse { code, teacher_key, room: view }))
 }
 
-fn room_view(db: &mut Db, code: &str, is_teacher: bool) -> ClassroomView {
+fn room_view(db: &mut Db, code: &str, is_teacher: bool) -> (ClassroomView, bool) {
     let tick = now_tick(&db.market());
     let tokens: Vec<(String, String)> = db.rooms[code]
         .members
@@ -336,8 +373,11 @@ fn room_view(db: &mut Db, code: &str, is_teacher: bool) -> ClassroomView {
         .map(|(n, t)| (n.clone(), t.clone()))
         .collect();
     let mut members = Vec::new();
+    let mut settled_any = false;
     for (nickname, token) in tokens {
-        settle(db, &token, tick);
+        if settle(db, &token, tick) {
+            settled_any = true;
+        }
         let Some(p) = db.players.get(&token) else { continue };
         let quotes = quotes_for(&db.market(), p.sim.positions.keys(), tick);
         let m = compute_portfolio_metrics(&p.sim, &quotes);
@@ -349,26 +389,31 @@ fn room_view(db: &mut Db, code: &str, is_teacher: bool) -> ClassroomView {
             calm_score: m.calm_score,
             positions: m.unique_positions,
             filled_trades: p.sim.orders.iter().filter(|o| o.status == OrderStatus::Filled).count(),
+            reset_count: p.reset_count,
             last_active: p.last_active.clone(),
         });
     }
     members.sort_by(|a, b| b.equity.total_cmp(&a.equity));
     let room = &db.rooms[code];
-    ClassroomView {
-        code: room.code.clone(),
-        name: room.name.clone(),
-        teacher_paced: room.teacher_paced,
-        unlocked_boss_month: room.unlocked_boss_month,
-        boss_headline_paused: room.boss_headline_paused,
-        members,
-        reflections: room
-            .reflections
-            .iter()
-            .filter(|r| is_teacher || r.approved)
-            .cloned()
-            .collect(),
-        is_teacher,
-    }
+    (
+        ClassroomView {
+            code: room.code.clone(),
+            name: room.name.clone(),
+            teacher_paced: room.teacher_paced,
+            unlocked_boss_month: room.unlocked_boss_month,
+            boss_headline_paused: room.boss_headline_paused,
+            resets_locked: room.resets_locked,
+            members,
+            reflections: room
+                .reflections
+                .iter()
+                .filter(|r| is_teacher || r.approved)
+                .cloned()
+                .collect(),
+            is_teacher,
+        },
+        settled_any,
+    )
 }
 
 /// Who is asking about `code`: its teacher, one of its students, or nobody.
@@ -405,7 +450,11 @@ async fn api_get_room(
     let mut db = st.lock();
     let code = room_code(&code);
     let (is_teacher, _) = room_access(&db, &code, &headers)?;
-    Ok(Json(room_view(&mut db, &code, is_teacher)))
+    let (view, settled_any) = room_view(&mut db, &code, is_teacher);
+    if settled_any {
+        st.mark_dirty();
+    }
+    Ok(Json(view))
 }
 
 #[derive(Deserialize)]
@@ -465,7 +514,8 @@ async fn api_join_room(
     p.room = Some(code.clone());
     p.last_active = now_iso();
     st.mark_dirty();
-    Ok(Json(room_view(&mut db, &code, false)))
+    let (view, _) = room_view(&mut db, &code, false);
+    Ok(Json(view))
 }
 
 #[derive(Deserialize)]
@@ -530,7 +580,8 @@ async fn api_moderate_reflection(
         _ => return Err(err(StatusCode::NOT_FOUND, "Unknown action.")),
     }
     st.mark_dirty();
-    Ok(Json(room_view(&mut db, &code, true)))
+    let (view, _) = room_view(&mut db, &code, true);
+    Ok(Json(view))
 }
 
 #[derive(Deserialize)]
@@ -539,6 +590,7 @@ struct PacingBody {
     teacher_paced: Option<bool>,
     unlocked_boss_month: Option<u32>,
     boss_headline_paused: Option<bool>,
+    resets_locked: Option<bool>,
 }
 
 async fn api_pacing(
@@ -560,8 +612,41 @@ async fn api_pacing(
     if let Some(p) = body.boss_headline_paused {
         room.boss_headline_paused = p;
     }
+    if let Some(locked) = body.resets_locked {
+        room.resets_locked = locked;
+    }
     st.mark_dirty();
-    Ok(Json(room_view(&mut db, &code, true)))
+    let (view, _) = room_view(&mut db, &code, true);
+    Ok(Json(view))
+}
+
+/// Lets a teacher remove a student from the class (e.g. to free a nickname
+/// after a shared Chromebook was wiped).
+async fn api_remove_member(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path((code, raw_nick)): Path<(String, String)>,
+) -> ApiResult<ClassroomView> {
+    let mut db = st.lock();
+    let code = room_code(&code);
+    require_teacher(&db, &code, &headers)?;
+    let nick = sanitize_six_char(&raw_nick);
+    let removed_token = db
+        .rooms
+        .get_mut(&code)
+        .expect("checked above")
+        .members
+        .remove(&nick);
+    if let Some(token) = removed_token {
+        if let Some(p) = db.players.get_mut(&token) {
+            if p.room.as_deref() == Some(code.as_str()) {
+                p.room = None;
+            }
+        }
+        st.mark_dirty();
+    }
+    let (view, _) = room_view(&mut db, &code, true);
+    Ok(Json(view))
 }
 
 // ---------------------------------------------------------------------------
@@ -574,6 +659,7 @@ fn api_router(state: AppState) -> Router {
         .route("/api/market/quotes", get(api_quotes))
         .route("/api/market/bars", get(api_bars))
         .route("/api/player", post(api_new_player))
+        .route("/api/me", get(api_me))
         .route("/api/portfolio", get(api_portfolio))
         .route("/api/portfolio/reset", post(api_reset_portfolio))
         .route("/api/orders", post(api_place_order))
@@ -582,9 +668,31 @@ fn api_router(state: AppState) -> Router {
         .route("/api/rooms/{code}", get(api_get_room))
         .route("/api/rooms/{code}/join", post(api_join_room))
         .route("/api/rooms/{code}/pacing", post(api_pacing))
+        .route("/api/rooms/{code}/members/{nickname}/remove", post(api_remove_member))
         .route("/api/rooms/{code}/reflections", post(api_post_reflection))
         .route("/api/rooms/{code}/reflections/{id}/{action}", post(api_moderate_reflection))
         .with_state(state)
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            sig.recv().await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
 }
 
 #[tokio::main]
@@ -644,9 +752,7 @@ async fn main() {
     tracing::info!("BullCub listening on http://{addr}");
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind port");
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(shutdown_signal())
         .await
         .expect("server error");
     if let Err(e) = store.flush() {
@@ -868,6 +974,7 @@ mod tests {
                 nickname: Some("OWL482".into()),
                 grade: "6th".into(),
                 room: None,
+                reset_count: 0,
                 last_active: now_iso(),
             });
             let seed = (db.market_seed, db.market_epoch_ms);
@@ -881,5 +988,75 @@ mod tests {
         assert_eq!((db.market_seed, db.market_epoch_ms), seed, "market must survive restarts");
         assert_eq!(db.players["tok"].grade, "6th");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn teacher_can_lock_resets_and_track_reset_count() {
+        let app = app();
+        let (code, key) = new_room(&app).await;
+        let t = new_player(&app).await;
+        assert_eq!(join(&app, &code, &t, "OWL482").await, StatusCode::OK);
+
+        // Reset works before lock and increments resetCount.
+        let (s, _) = call(&app, "POST", "/api/portfolio/reset", Some(&t), None, None).await;
+        assert_eq!(s, StatusCode::OK);
+        let (_, room) = call(&app, "GET", &format!("/api/rooms/{code}"), Some(&t), None, None).await;
+        assert_eq!(room["members"][0]["resetCount"], 1);
+        assert_eq!(room["resetsLocked"], false);
+
+        // Teacher locks resets.
+        let (s, room) = call(
+            &app,
+            "POST",
+            &format!("/api/rooms/{code}/pacing"),
+            None,
+            Some(&key),
+            Some(serde_json::json!({"resetsLocked": true})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(room["resetsLocked"], true);
+
+        // Student reset is now blocked.
+        let (s, v) = call(&app, "POST", "/api/portfolio/reset", Some(&t), None, None).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        assert!(v["error"].as_str().unwrap().contains("locked"));
+    }
+
+    #[tokio::test]
+    async fn teacher_can_remove_member_to_free_nickname() {
+        let app = app();
+        let (code, key) = new_room(&app).await;
+        let a = new_player(&app).await;
+        let b = new_player(&app).await;
+        assert_eq!(join(&app, &code, &a, "OWL482").await, StatusCode::OK);
+        assert_eq!(join(&app, &code, &b, "OWL482").await, StatusCode::CONFLICT);
+
+        // Student cannot remove members.
+        let (s, _) = call(&app, "POST", &format!("/api/rooms/{code}/members/OWL482/remove"), Some(&a), None, None).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+
+        // Teacher removes OWL482; another device can now claim it.
+        let (s, v) = call(&app, "POST", &format!("/api/rooms/{code}/members/OWL482/remove"), None, Some(&key), None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(v["members"].as_array().unwrap().len(), 0);
+        assert_eq!(join(&app, &code, &b, "OWL482").await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn player_can_restore_profile_via_api_me() {
+        let app = app();
+        let (code, _) = new_room(&app).await;
+        let t = new_player(&app).await;
+        assert_eq!(join(&app, &code, &t, "FOX321").await, StatusCode::OK);
+
+        let (s, v) = call(&app, "GET", "/api/me", Some(&t), None, None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(v["nickname"], "FOX321");
+        assert_eq!(v["grade"], "7th");
+        assert_eq!(v["classCode"], code);
+
+        let (s, _) = call(&app, "GET", "/api/me", Some("bogus-token"), None, None).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
     }
 }
